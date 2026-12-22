@@ -97,33 +97,53 @@ pub fn read_proc_comm(pid: u32) -> String {
         .unwrap_or_default()
 }
 
+fn pack_item_to_shortcut(g_name: &str, it: &PackItem) -> ShortcutItem {
+    let shortcut = normalize_shortcut(&it.shortcut);
+    let key_for_exec = it
+        .key
+        .clone()
+        .unwrap_or_else(|| it.shortcut.trim().to_string());
+    ShortcutItem {
+        group: g_name.to_string(),
+        title: it.title.clone(),
+        search_name: format!("{} {}", it.title, g_name),
+        shortcut: shortcut.clone(),
+        enabled: true,
+        action: ExecAction::Key(if key_for_exec.is_empty() {
+            shortcut
+        } else {
+            key_for_exec
+        }),
+    }
+}
+
+fn pack_to_items(pack: &PackFile, user_vscode: Vec<VsCodeBinding>) -> Vec<ShortcutItem> {
+    let has_commands = pack.groups.iter().flat_map(|g| &g.items).any(|i| i.command.is_some());
+    if has_commands {
+        let mut base = Vec::new();
+        for g in &pack.groups {
+            for it in &g.items {
+                if let Some(cmd) = &it.command {
+                    base.push((cmd.clone(), pack_item_to_shortcut(&g.name, it)));
+                }
+            }
+        }
+        merge_vscode_bindings(base, user_vscode)
+    } else {
+        pack.groups
+            .iter()
+            .flat_map(|g| g.items.iter().map(move |it| pack_item_to_shortcut(&g.name, it)))
+            .collect()
+    }
+}
+
 pub fn collect_pack_items(packs: &[PackFile], ctx: &WindowContext) -> Vec<ShortcutItem> {
     let proc_name = read_proc_comm(ctx.pid);
     let mut out = Vec::new();
     for pack in packs {
-        if !pack_matches(pack, ctx, &proc_name) {
-            continue;
-        }
-        for g in &pack.groups {
-            for it in &g.items {
-                let shortcut = normalize_shortcut(&it.shortcut);
-                let key_for_exec = it
-                    .key
-                    .clone()
-                    .unwrap_or_else(|| it.shortcut.trim().to_string());
-                out.push(ShortcutItem {
-                    group: g.name.clone(),
-                    title: it.title.clone(),
-                    search_name: format!("{} {}", it.title, g.name),
-                    shortcut: shortcut.clone(),
-                    enabled: true,
-                    action: ExecAction::Key(if key_for_exec.is_empty() {
-                        shortcut
-                    } else {
-                        key_for_exec
-                    }),
-                });
-            }
+        if pack_matches(pack, ctx, &proc_name) {
+            let user_vscode = load_user_vscode_bindings(ctx);
+            out.extend(pack_to_items(pack, user_vscode));
         }
     }
     out
@@ -311,6 +331,11 @@ pub fn merge_vscode_bindings(
     let mut overridden_commands: HashSet<String> = HashSet::new();
     let mut removed_commands: HashSet<String> = HashSet::new();
 
+    let titles_by_cmd: std::collections::HashMap<String, (String, String, String)> = base
+        .iter()
+        .map(|(cmd, item)| (cmd.clone(), (item.group.clone(), item.title.clone(), item.search_name.clone())))
+        .collect();
+
     for b in bindings {
         if let Some(target_cmd) = b.command.strip_prefix('-') {
             removed_commands.insert(target_cmd.to_string());
@@ -321,10 +346,14 @@ pub fn merge_vscode_bindings(
         if display.is_empty() {
             continue;
         }
+        let (group, title, search_name) = titles_by_cmd
+            .get(&b.command)
+            .map(|(g, t, sn)| (g.clone(), t.clone(), format!("{} {}", sn, b.key)))
+            .unwrap_or_else(|| ("用户键位".to_string(), b.command.clone(), format!("{} {}", b.command, b.key)));
         user_front.push(ShortcutItem {
-            group: "用户键位".to_string(),
-            title: b.command.clone(),
-            search_name: format!("{} {}", b.command, b.key),
+            group,
+            title,
+            search_name,
             shortcut: display,
             enabled: true,
             action: ExecAction::Key(b.key.clone()),
@@ -421,8 +450,9 @@ mod tests {
         let parsed = parse_vscode_keybindings(jsonc);
         assert_eq!(parsed.len(), 2);
         let merged = merge_vscode_bindings(base, parsed);
-        let quick = merged.iter().find(|i| i.shortcut == "Ctrl+Shift+P");
-        assert!(quick.is_some(), "user overridden keybinding should be present");
+        let quick = merged.iter().find(|i| i.title == "快速打开");
+        assert!(quick.is_some(), "Chinese title should be preserved on override");
+        assert_eq!(quick.unwrap().shortcut, "Ctrl+Shift+P");
         assert_eq!(merged.iter().filter(|i| i.shortcut == "Ctrl+P").count(), 0);
     }
 }
