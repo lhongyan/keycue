@@ -296,5 +296,10 @@ mod tests {
         assert_eq!(groups[0].1, vec![0, 1]);
         assert_eq!(groups[1].0, "文件");
         assert_eq!(groups[1].1, vec![2, 3]);
+
+        // Top relevance item (filtered[0]) must always land at visual index 0 (default Enter target).
+        let shuffled_filtered = vec![3, 0, 2, 1];
+        let (order2, _) = visual_order(&items, &shuffled_filtered);
+        assert_eq!(order2[0], shuffled_filtered[0]);
     }
 }

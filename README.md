@@ -7,7 +7,7 @@
 - **Qt/KDE 原生应用菜单实时读取**：通过 AT-SPI2（D-Bus）读取目标窗口所属 PID 应用的菜单栏项、快捷键和启用状态，支持子菜单分组。
 - **非 Qt/Electron/浏览器快捷键包兜底**：内置 Chrome、Firefox、VS Code/Cursor、JetBrains、DBeaver、Yakuake/Konsole、KWin 全局快捷键、微信、飞书、uTools 常用快捷键表，并自动合并 VS Code/Cursor 的用户 `keybindings.json`（覆盖与解绑 `-command` 均支持）。
 - **Raycast 风格深色浮层 UI**：深炭灰半透明圆角面板 + 悬浮阴影、暖橙选中态与搜索聚焦描边、按菜单/来源分组分区、组合键拆分为独立立体键帽（JetBrains Mono Medium 显示按键、Inter + Noto Sans CJK SC Bold/Regular 混排标题）；拼音首字母搜索（如 `xjc` 搜「新建窗口」）与快捷键文本搜索（如 `Ctrl+W`）。
-- **分组与排序**：Qt 应用按顶层菜单（文件/编辑/视图等，子菜单项归入所属顶层菜单）分组；无菜单栏应用按快捷键包的功能分组（如「搜索查找 / 编辑操作 / 界面缩放」）；应用自身分组在前，全局系统快捷键（窗口切换 / 窗口状态 / 桌面切换 / 系统工具）排在最后。
+- **分组与排序**：Qt 应用按顶层菜单（文件/编辑/视图等，子菜单项归入所属顶层菜单）分组；应用专属快捷键包在前；全局快捷键优先读取 `~/.config/kglobalshortcutsrc` 的真实 KWin 绑定（按中文组件名分组，特殊键映射到 XF86 键名执行），读不到时回退内置系统包。搜索时选中状态在按键处理前同步，保证默认回车执行相关性第 1 名；匹配字符与键帽橙色高亮。
 - **双通道执行**：AT-SPI 菜单项优先走 `DoAction` 直接触发菜单动作（无需切换焦点、无快捷键菜单命令也可执行），失败时回退 `xdotool` 模拟按键；快捷键包条目走 `xdotool` 激活原窗口并发送按键序列（支持 `Ctrl+K Ctrl+S` 多段组合）。
 
 ## 构建
@@ -116,7 +116,8 @@ bash scripts/sandbox-test.sh
 - `src/ipc.rs`：按会话总线地址哈希隔离的 Unix socket（`/tmp/keycue-<uid>-<hash>.sock`，权限 `0600`），处理 `--toggle` 客户端与单实例转发。
 - `src/x11.rs`：`x11rb` 全局热键抓取（含 NumLock/CapsLock 掩码，检测 `BadAccess` 冲突报错）、活动窗口属性读取、EWMH 激活弹窗。
 - `src/atspi.rs`：`zbus` 直连 AT-SPI2 接口扫描菜单栏树与 `DoAction`。Qt 的 `GetRoleName` 返回空格分隔角色名（如 `"menu bar"`），`GetState` 返回 32 位位掩码字数组，代码内已做对应归一化与位测试。
-- `src/packs.rs`：内置 JSON 包、用户目录包、VS Code `keybindings.json`（含 JSONC 注释/尾逗号清洗）合并。
+- `src/packs.rs` / `src/kglobal.rs`：内置 JSON 包、用户目录包（每次打开/扫描实时重读，改 JSON 立即生效）、VS Code `keybindings.json`、KDE `kglobalshortcutsrc` 真实全局快捷键解析。
+- `src/exec.rs`：`DoAction` 优先 + 合并单进程链式 `xdotool` 按键回退（超时保护、捕获 stderr 识别 `xdotool` 软失败）；执行失败时弹窗自动弹出并在底部输入行红字提示原因（4 秒自动消失/关闭）。
 - `src/search.rs`：`fuzzy-matcher` + `pinyin` 全拼/首字母索引与排序。
 - `src/exec.rs`：`DoAction` 优先 + 带超时保护的 `xdotool` 模拟按键回退（按键用单参数 `ctrl+alt+k` 形式传递）。
 - `src/theme.rs`：Raycast 风格配色、字体加载（Inter / Noto Sans CJK SC Regular+Bold / JetBrains Mono Medium，缺字体时回退 Hack/文泉驿/Droid Sans）、组合键拆键与按像素宽度省略号截断、分组视觉顺序。

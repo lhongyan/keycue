@@ -20,6 +20,7 @@ KEYCUE_BIN="$REPO_DIR/target/debug/keycue"
 WORK="$(mktemp -d /tmp/keycue-sbx.XXXXXX)"
 mkdir -p "$WORK/home/.config/keycue/packs"
 export HOME="$WORK/home"
+export XDG_CONFIG_HOME="$HOME/.config"
 REAL_HOME="/home/lihongyan"
 if [ -d "$REAL_HOME/.local/share/fonts" ]; then
     mkdir -p "$HOME/.local/share/fonts/JetBrainsMono"
@@ -462,6 +463,64 @@ MAP_T2=$(xwininfo -id "$POPUP_XID" | grep "Map State")
 echo "after --toggle 2: $MAP_T2"
 echo "$MAP_T2" | grep -q "IsViewable" && { echo "FAIL: second --toggle did not close popup"; exit 1; }
 echo "PASS: keycue --toggle opened and closed popup via socket IPC"
+
+echo "=== STEP 6: Execution failure feedback (error notice in bottom row) ==="
+cat > "$HOME/.config/keycue/packs/failpack.json" <<'JSON'
+{
+  "match": ["keycue-e2e-test"],
+  "title": "Fail Pack",
+  "groups": [
+    { "name": "异常测试", "items": [
+      { "title": "zzfail", "shortcut": "Ctrl+NonexistentKey999" }
+    ]}
+  ]
+}
+JSON
+xdotool windowfocus "$XID"
+"$KEYCUE_BIN" --toggle
+sleep 1.2
+xdotool windowfocus "$POPUP_XID"
+xdotool key --clearmodifiers colon
+sleep 0.3
+xdotool type --delay 25 zzfail
+sleep 0.4
+xdotool key --clearmodifiers Return
+sleep 0.8
+
+eval $(xwininfo -id "$POPUP_XID" | awk '/Absolute upper-left X/{printf "WX=%s ", $4} /Absolute upper-left Y/{printf "WY=%s ", $4} /^[ \t]*Width:/{printf "WW=%s ", $2} /^[ \t]*Height:/{printf "WH=%s ", $2}')
+ERR_FOUND=0
+for _ in $(seq 1 20); do
+    import -display "$DISPLAY" -window root "$WORK/err_shot.png"
+    if python3 - "$WX" "$WY" "$WW" "$WH" "$WORK/err_shot.png" <<'PY'
+import sys
+from PIL import Image
+wx, wy, ww, wh = map(int, sys.argv[1:5])
+im = Image.open(sys.argv[5]).convert('RGB')
+cnt = 0
+for y in range(wy + wh - 60, wy + wh - 14):
+    for x in range(wx + 20, wx + ww - 20):
+        r, g, b = im.getpixel((x, y))
+        if r > 220 and 90 < g < 145 and 80 < b < 130:
+            cnt += 1
+assert cnt >= 20, f"only {cnt} error-colored pixels found"
+PY
+    then
+        ERR_FOUND=1
+        break
+    fi
+    sleep 0.25
+done
+MAP_AFTER_ERR=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "after failing exec: $MAP_AFTER_ERR, error_pixels_detected=$ERR_FOUND"
+[ "$ERR_FOUND" = "1" ] || { echo "FAIL: error notice not shown after failed execution"; cat "$WORK/gui.log" | tail -20; exit 1; }
+echo "$MAP_AFTER_ERR" | grep -q "IsViewable" || { echo "FAIL: popup not visible for error notice"; exit 1; }
+echo "PASS: failed execution re-showed overlay and displayed bottom error notice"
+
+xdotool windowfocus "$POPUP_XID"
+xdotool key --clearmodifiers Escape
+sleep 0.6
+MAP_FINAL_ERR=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "$MAP_FINAL_ERR" | grep -q "IsViewable" && { echo "FAIL: popup did not close on Esc after error notice"; exit 1; }
 
 echo "=== ALL SANDBOX E2E TESTS PASSED ==="
 cp "$WORK/gui.log" /tmp/keycue_sandbox_gui.log 2>/dev/null || true

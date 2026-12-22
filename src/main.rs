@@ -106,7 +106,7 @@ fn run_cli_scan(args: &[String]) -> bool {
 
         let mut all_packs = packs::load_builtin_packs();
         all_packs.extend(packs::load_user_packs(&packs::user_packs_dir()));
-        let pack_items = packs::collect_pack_items(&all_packs, &wctx);
+        let pack_items = packs::collect_effective_pack_items(&all_packs, &wctx);
         let pack_count = pack_items.len();
         let atspi_count = atspi_items.len();
         let merged = merge_items(atspi_items, pack_items);
@@ -132,7 +132,13 @@ fn run_cli_scan(args: &[String]) -> bool {
             match found {
                 Some(item) => {
                     println!("EXECUTING: [{}] {} [{}]", item.group, item.title, item.shortcut);
-                    exec::execute_item(atspi_client.as_ref(), item, &wctx).await;
+                    match exec::execute_item(atspi_client.as_ref(), item, &wctx).await {
+                        Ok(()) => println!("EXEC OK"),
+                        Err(e) => {
+                            eprintln!("EXEC FAILED: {e}");
+                            std::process::exit(4);
+                        }
+                    }
                 }
                 None => {
                     println!("EXEC NOT FOUND for '{}'", needle);

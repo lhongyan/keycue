@@ -137,7 +137,7 @@ fn pack_to_items(pack: &PackFile, user_vscode: Vec<VsCodeBinding>) -> Vec<Shortc
     }
 }
 
-pub fn collect_pack_items(packs: &[PackFile], ctx: &WindowContext) -> Vec<ShortcutItem> {
+fn collect_pack_items_filtered(packs: &[PackFile], ctx: &WindowContext, include_global: bool) -> Vec<ShortcutItem> {
     let proc_name = read_proc_comm(ctx.pid);
     let matched: Vec<&PackFile> = packs
         .iter()
@@ -147,6 +147,9 @@ pub fn collect_pack_items(packs: &[PackFile], ctx: &WindowContext) -> Vec<Shortc
 
     let mut out = Vec::new();
     for pass_global in [false, true] {
+        if pass_global && !include_global {
+            continue;
+        }
         for pack in &matched {
             if is_global(pack) != pass_global {
                 continue;
@@ -155,6 +158,22 @@ pub fn collect_pack_items(packs: &[PackFile], ctx: &WindowContext) -> Vec<Shortc
             out.extend(pack_to_items(pack, user_vscode));
         }
     }
+    out
+}
+
+pub fn collect_pack_items(packs: &[PackFile], ctx: &WindowContext) -> Vec<ShortcutItem> {
+    collect_pack_items_filtered(packs, ctx, true)
+}
+
+/// App-specific pack items first, then real KWin global shortcuts from
+/// kglobalshortcutsrc (falling back to the built-in global pack when absent).
+pub fn collect_effective_pack_items(packs: &[PackFile], ctx: &WindowContext) -> Vec<ShortcutItem> {
+    let kwin_items = crate::kglobal::load_kde_global_shortcuts();
+    if kwin_items.is_empty() {
+        return collect_pack_items_filtered(packs, ctx, true);
+    }
+    let mut out = collect_pack_items_filtered(packs, ctx, false);
+    out.extend(kwin_items);
     out
 }
 

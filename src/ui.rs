@@ -18,6 +18,7 @@ use x11rb::wrapper::ConnectionExt as _;
 pub enum UiMsg {
     Toggle { target: Option<WindowContext>, ts: u32 },
     Results { gen: u64, items: Vec<ShortcutItem> },
+    ExecFailed { title: String, error: String },
 }
 
 #[derive(Debug)]
@@ -58,16 +59,16 @@ pub fn run_worker(work_rx: mpsc::Receiver<WorkMsg>, ui_tx: mpsc::Sender<UiMsg>, 
     let mut atspi: Option<AtspiClient> = rt.block_on(connect_atspi_with_timeout());
 
     let builtin_packs = packs::load_builtin_packs();
-    let mut all_packs = builtin_packs.clone();
-    all_packs.extend(packs::load_user_packs(&packs::user_packs_dir()));
 
     while let Ok(msg) = work_rx.recv() {
         match msg {
             WorkMsg::Scan { gen, ctx: wctx } => {
+                let mut all_packs = builtin_packs.clone();
+                all_packs.extend(packs::load_user_packs(&packs::user_packs_dir()));
                 if atspi.is_none() {
                     atspi = rt.block_on(connect_atspi_with_timeout());
                 }
-                let pack_items = packs::collect_pack_items(&all_packs, &wctx);
+                let pack_items = packs::collect_effective_pack_items(&all_packs, &wctx);
                 let atspi_items = match &atspi {
                     Some(client) => rt.block_on(client.fetch_menu_items(&wctx)),
                     None => Vec::new(),
@@ -79,7 +80,14 @@ pub fn run_worker(work_rx: mpsc::Receiver<WorkMsg>, ui_tx: mpsc::Sender<UiMsg>, 
                 egui_ctx.request_repaint();
             }
             WorkMsg::Execute { item, ctx: wctx } => {
-                rt.block_on(exec::execute_item(atspi.as_ref(), &item, &wctx));
+                if let Err(error) = rt.block_on(exec::execute_item(atspi.as_ref(), &item, &wctx)) {
+                    eprintln!("execute failed for '{}': {error}", item.title);
+                    let title = item.title.clone();
+                    if ui_tx.send(UiMsg::ExecFailed { title, error }).is_err() {
+                        return;
+                    }
+                    egui_ctx.request_repaint();
+                }
             }
         }
     }
@@ -157,6 +165,9 @@ pub struct KeyCueApp {
     trail_from_rect: Option<egui::Rect>,
     last_sel_rect: Option<egui::Rect>,
     trail_started: Instant,
+    last_query_snapshot: String,
+    error_notice: Option<(String, Instant)>,
+    error_reopened_popup: bool,
 }
 
 impl KeyCueApp {
@@ -207,6 +218,9 @@ impl KeyCueApp {
             trail_from_rect: None,
             last_sel_rect: None,
             trail_started: Instant::now(),
+            last_query_snapshot: String::new(),
+            error_notice: None,
+            error_reopened_popup: false,
         }
     }
 
@@ -219,8 +233,10 @@ impl KeyCueApp {
         self.visible = false;
         self.scanning = false;
         self.query.clear();
+        self.last_query_snapshot.clear();
         self.search_mode = false;
         self.completion_move_cursor_end = false;
+        self.error_reopened_popup = false;
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     }
 
@@ -235,6 +251,9 @@ impl KeyCueApp {
         self.visible = true;
         self.opened_at = Instant::now();
         self.query.clear();
+        self.last_query_snapshot.clear();
+        self.error_notice = None;
+        self.error_reopened_popup = false;
         self.search_mode = false;
         self.completion_move_cursor_end = false;
         self.selected = 0;
@@ -247,7 +266,7 @@ impl KeyCueApp {
 
         let mut all_packs = self.builtin_packs.clone();
         all_packs.extend(packs::load_user_packs(&packs::user_packs_dir()));
-        let pack_items = packs::collect_pack_items(&all_packs, &target_ctx);
+        let pack_items = packs::collect_effective_pack_items(&all_packs, &target_ctx);
         self.items = merge_items(Vec::new(), pack_items);
         self.rebuild_metas();
         self.scanning = true;
@@ -323,6 +342,23 @@ impl KeyCueApp {
                         ctx.request_repaint();
                     }
                 }
+                UiMsg::ExecFailed { title, error } => {
+                    self.error_notice = Some((format!("执行「{title}」失败：{error}"), Instant::now()));
+                    if !self.visible {
+                        let (pos, size) = self.logical_geometry(ctx);
+                        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+                        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd(ViewportCommand::Focus);
+                        self.visible = true;
+                        self.opened_at = Instant::now();
+                        self.error_reopened_popup = true;
+                        if let (Some(conn), Some(xid)) = (&self.x11_conn, self.own_xid) {
+                            let _ = x11::raise_and_focus(conn, self.x11_root, xid, 1);
+                        }
+                    }
+                    ctx.request_repaint();
+                }
             }
         }
     }
@@ -382,6 +418,7 @@ impl KeyCueApp {
                 let cands = crate::search::completion_candidates(&self.items, &ranked, &self.query, 8);
                 if let Some(first) = cands.first() {
                     self.query = first.clone();
+                    self.last_query_snapshot = self.query.clone();
                     self.selected = 0;
                     self.completion_move_cursor_end = true;
                     ctx.request_repaint();
@@ -667,7 +704,25 @@ impl eframe::App for KeyCueApp {
             self.hide_popup(ctx);
         }
 
+        if let Some((_, started)) = &self.error_notice {
+            let elapsed = started.elapsed();
+            let ttl = Duration::from_secs(4);
+            if elapsed >= ttl {
+                self.error_notice = None;
+                if self.error_reopened_popup && self.visible {
+                    self.hide_popup(ctx);
+                }
+            } else {
+                ctx.request_repaint_after(ttl - elapsed + Duration::from_millis(20));
+            }
+        }
+
         if self.visible {
+            if self.query != self.last_query_snapshot {
+                // Keep selection synced before Enter handling so same-frame type+Enter runs top match.
+                self.selected = 0;
+                self.last_query_snapshot = self.query.clone();
+            }
             let show_unbound = self.config.show_unbound_items;
             let filtered_now = filter_items(&self.items, &self.metas, &self.query, show_unbound);
             let (order, _) = theme::visual_order(&self.items, &filtered_now);
@@ -1083,6 +1138,30 @@ impl eframe::App for KeyCueApp {
                                 }
                             }
                             r.request_focus();
+                        } else if let Some((msg, _)) = self
+                            .error_notice
+                            .as_ref()
+                            .filter(|(_, t)| t.elapsed() < Duration::from_secs(4))
+                        {
+                            // Show transient execution error in the reserved command-line row (auto-clears in 4s).
+                            let (slot_rect, _) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 24.0),
+                                Sense::hover(),
+                            );
+                            let font = theme::font_regular(11.5);
+                            let max_w = (slot_rect.width() - 4.0).max(20.0);
+                            let text = theme::ellipsize_with(msg, max_w, |s| {
+                                ui.painter()
+                                    .layout_no_wrap(s.to_string(), font.clone(), theme::TEXT_PRIMARY)
+                                    .size()
+                                    .x
+                            });
+                            let g = ui.painter().layout_no_wrap(text, font, Color32::from_rgb(255, 118, 105));
+                            ui.painter().galley(
+                                egui::pos2(slot_rect.min.x, slot_rect.center().y - g.size().y / 2.0),
+                                g,
+                                Color32::from_rgb(255, 118, 105),
+                            );
                         } else {
                             // Reserve the fixed command-line row slot below the separator in normal mode
                             // so the line and grid height never shift when toggling ':' input.
