@@ -1,0 +1,50 @@
+{
+  "match": ["firefox", "firefox-esr"],
+  "title": "Firefox",
+  "groups": [
+    {
+      "name": "标签页",
+      "items": [
+        { "title": "新建标签页", "shortcut": "Ctrl+T" },
+        { "title": "关闭标签页", "shortcut": "Ctrl+W" },
+        { "title": "恢复关闭的标签页", "shortcut": "Ctrl+Shift+T" },
+        { "title": "静音标签页", "shortcut": "Ctrl+M" },
+        { "title": "撤销关闭窗口", "shortcut": "Ctrl+Shift+N" },
+        { "title": "固定标签页", "shortcut": "Ctrl+Shift+P" },
+        { "title": "下一个标签页", "shortcut": "Ctrl+Tab" },
+        { "title": "上一个标签页", "shortcut": "Ctrl+Shift+Tab" },
+        { "title": "最后一个标签页", "shortcut": "Ctrl+9" }
+      ]
+    },
+    {
+      "name": "导航",
+      "items": [
+        { "title": "新建窗口", "shortcut": "Ctrl+N" },
+        { "title": "新建隐私窗口", "shortcut": "Ctrl+Shift+P" },
+        { "title": "聚焦地址栏", "shortcut": "Ctrl+L" },
+        { "title": "快速查找", "shortcut": "Ctrl+K" },
+        { "title": "后退", "shortcut": "Alt+Left" },
+        { "title": "前进", "shortcut": "Alt+Right" },
+        { "title": "刷新", "shortcut": "F5" },
+        { "title": "强制刷新", "shortcut": "Ctrl+F5" },
+        { "title": "重新加载忽略缓存", "shortcut": "Ctrl+Shift+R" }
+      ]
+    },
+    {
+      "name": "工具与视图",
+      "items": [
+        { "title": "页面内查找", "shortcut": "Ctrl+F" },
+        { "title": "查找下一个", "shortcut": "F3" },
+        { "title": "书签侧边栏", "shortcut": "Ctrl+B" },
+        { "title": "历史侧边栏", "shortcut": "Ctrl+H" },
+        { "title": "下载管理器", "shortcut": "Ctrl+J" },
+        { "title": "添加书签", "shortcut": "Ctrl+D" },
+        { "title": "保存网页", "shortcut": "Ctrl+S" },
+        { "title": "打印", "shortcut": "Ctrl+P" },
+        { "title": "页面源码", "shortcut": "Ctrl+U" },
+        { "title": "全屏切换", "shortcut": "F11" },
+        { "title": "开发者工具", "shortcut": "F12" }
+      ]
+    }
+  ]
+}

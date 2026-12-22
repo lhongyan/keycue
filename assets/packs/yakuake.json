@@ -1,0 +1,34 @@
+{
+  "match": ["yakuake", "konsole"],
+  "title": "Yakuake / Konsole",
+  "groups": [
+    {
+      "name": "会话管理",
+      "items": [
+        { "title": "显示/隐藏下拉终端", "shortcut": "F12" },
+        { "title": "新建会话标签", "shortcut": "Ctrl+Shift+T" },
+        { "title": "关闭当前标签", "shortcut": "Ctrl+Shift+W" },
+        { "title": "下一个会话", "shortcut": "Shift+Right" },
+        { "title": "上一个会话", "shortcut": "Shift+Left" },
+        { "title": "新建窗口", "shortcut": "Ctrl+Shift+N" },
+        { "title": "转到会话 1", "shortcut": "Alt+1" },
+        { "title": "转到会话 2", "shortcut": "Alt+2" },
+        { "title": "转到会话 3", "shortcut": "Alt+3" },
+        { "title": "重命名会话", "shortcut": "F2" }
+      ]
+    },
+    {
+      "name": "编辑与视图",
+      "items": [
+        { "title": "复制", "shortcut": "Ctrl+Shift+C" },
+        { "title": "粘贴", "shortcut": "Ctrl+Shift+V" },
+        { "title": "查找输出", "shortcut": "Ctrl+Shift+F" },
+        { "title": "放大字体", "shortcut": "Ctrl+=" },
+        { "title": "缩小字体", "shortcut": "Ctrl+-" },
+        { "title": "恢复默认字体大小", "shortcut": "Ctrl+0" },
+        { "title": "清屏", "shortcut": "Ctrl+Shift+K" },
+        { "title": "全屏切换", "shortcut": "F11" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "match": ["google-chrome", "google-chrome-stable", "chrome", "chromium", "chromium-browser"],
+  "title": "Chrome / Chromium",
+  "groups": [
+    {
+      "name": "标签页",
+      "items": [
+        { "title": "新建标签页", "shortcut": "Ctrl+T" },
+        { "title": "关闭当前标签页", "shortcut": "Ctrl+W" },
+        { "title": "重新打开关闭的标签页", "shortcut": "Ctrl+Shift+T" },
+        { "title": "下一个标签页", "shortcut": "Ctrl+Tab" },
+        { "title": "上一个标签页", "shortcut": "Ctrl+Shift+Tab" },
+        { "title": "固定标签页", "shortcut": "Alt+P" },
+        { "title": "转到第 1 个标签页", "shortcut": "Alt+1" },
+        { "title": "转到第 8 个标签页", "shortcut": "Alt+8" },
+        { "title": "转到最后一个标签页", "shortcut": "Ctrl+9" }
+      ]
+    },
+    {
+      "name": "窗口与导航",
+      "items": [
+        { "title": "新建窗口", "shortcut": "Ctrl+N" },
+        { "title": "新建无痕窗口", "shortcut": "Ctrl+Shift+N" },
+        { "title": "关闭窗口", "shortcut": "Ctrl+Shift+W" },
+        { "title": "聚焦地址栏", "shortcut": "Ctrl+L" },
+        { "title": "后退", "shortcut": "Alt+Left" },
+        { "title": "前进", "shortcut": "Alt+Right" },
+        { "title": "刷新页面", "shortcut": "F5" },
+        { "title": "强制刷新忽略缓存", "shortcut": "Ctrl+F5" },
+        { "title": "重新加载并清除缓存", "shortcut": "Ctrl+Shift+R" }
+      ]
+    },
+    {
+      "name": "查找与工具",
+      "items": [
+        { "title": "在页面中查找", "shortcut": "Ctrl+F" },
+        { "title": "查找下一个", "shortcut": "Ctrl+G" },
+        { "title": "查找上一个", "shortcut": "Ctrl+Shift+G" },
+        { "title": "打印", "shortcut": "Ctrl+P" },
+        { "title": "保存网页", "shortcut": "Ctrl+S" },
+        { "title": "下载内容页", "shortcut": "Ctrl+J" },
+        { "title": "历史记录", "shortcut": "Ctrl+H" },
+        { "title": "书签管理器", "shortcut": "Ctrl+Shift+O" },
+        { "title": "收藏当前页", "shortcut": "Ctrl+D" },
+        { "title": "放大页面", "shortcut": "Ctrl+=" },
+        { "title": "缩小页面", "shortcut": "Ctrl+-" },
+        { "title": "恢复页面缩放", "shortcut": "Ctrl+0" }
+      ]
+    },
+    {
+      "name": "开发者",
+      "items": [
+        { "title": "开发者工具", "shortcut": "F12" },
+        { "title": "查看网页源代码", "shortcut": "Ctrl+U" }
+      ]
+    }
+  ]
+}

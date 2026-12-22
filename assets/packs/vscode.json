@@ -1,0 +1,55 @@
+{
+  "match": ["code", "code-oss", "cursor", "visual-studio-code"],
+  "title": "VS Code / Cursor",
+  "groups": [
+    {
+      "name": "常用操作",
+      "items": [
+        { "title": "命令面板", "shortcut": "Ctrl+Shift+P", "command": "workbench.action.showCommands" },
+        { "title": "快速打开文件", "shortcut": "Ctrl+P", "command": "workbench.action.quickOpen" },
+        { "title": "保存", "shortcut": "Ctrl+S", "command": "workbench.action.files.save" },
+        { "title": "全部保存", "shortcut": "Ctrl+K s", "command": "workbench.action.files.saveAll" },
+        { "title": "保存并运行任务", "shortcut": "Ctrl+Shift+B", "command": "workbench.action.tasks.build" },
+        { "title": "设置", "shortcut": "Ctrl+,", "command": "workbench.action.openSettings" },
+        { "title": "键盘快捷方式", "shortcut": "Ctrl+K Ctrl+S", "command": "workbench.action.openGlobalKeybindings" }
+      ]
+    },
+    {
+      "name": "编辑",
+      "items": [
+        { "title": "全局搜索", "shortcut": "Ctrl+Shift+F", "command": "workbench.action.findInFiles" },
+        { "title": "全局替换", "shortcut": "Ctrl+Shift+H", "command": "workbench.action.replaceInFiles" },
+        { "title": "当前文件查找", "shortcut": "Ctrl+F", "command": "actions.find" },
+        { "title": "转到定义", "shortcut": "F12", "command": "editor.action.goToDeclaration" },
+        { "title": "转到符号", "shortcut": "Ctrl+Shift+O", "command": "workbench.action.gotoSymbol" },
+        { "title": "重命名符号", "shortcut": "F2", "command": "editor.action.rename" },
+        { "title": "格式化文档", "shortcut": "Shift+Alt+F", "command": "editor.action.formatDocument" },
+        { "title": "复制行向下", "shortcut": "Shift+Alt+Down", "command": "editor.action.copyLinesDownAction" },
+        { "title": "上移一行", "shortcut": "Alt+Up", "command": "editor.action.moveLinesUpAction" },
+        { "title": "下移一行", "shortcut": "Alt+Down", "command": "editor.action.moveLinesDownAction" },
+        { "title": "删除整行", "shortcut": "Ctrl+Shift+K", "command": "editor.action.deleteLines" },
+        { "title": "注释切换", "shortcut": "Ctrl+/", "command": "editor.action.commentLine" },
+        { "title": "多光标在上方插入", "shortcut": "Ctrl+Alt+Up", "command": "editor.action.insertCursorAbove" },
+        { "title": "多光标在下方插入", "shortcut": "Ctrl+Alt+Down", "command": "editor.action.insertCursorBelow" }
+      ]
+    },
+    {
+      "name": "视图与终端",
+      "items": [
+        { "title": "切换终端面板", "shortcut": "Ctrl+`", "command": "workbench.action.terminal.toggleTerminal" },
+        { "title": "新建终端", "shortcut": "Ctrl+Shift+`", "command": "workbench.action.terminal.new" },
+        { "title": "切换侧边栏", "shortcut": "Ctrl+B", "command": "workbench.action.toggleSidebarVisibility" },
+        { "title": "切换全屏", "shortcut": "F11", "command": "workbench.action.toggleFullScreen" },
+        { "title": "切换禅模式", "shortcut": "Ctrl+K Z", "command": "workbench.action.toggleZenMode" },
+        { "title": "资源管理器视图", "shortcut": "Ctrl+Shift+E", "command": "workbench.view.explorer" },
+        { "title": "源代码管理视图", "shortcut": "Ctrl+Shift+G", "command": "workbench.view.scm" },
+        { "title": "调试视图", "shortcut": "Ctrl+Shift+D", "command": "workbench.view.debug" },
+        { "title": "开始调试", "shortcut": "F5", "command": "workbench.action.debug.start" },
+        { "title": "停止调试", "shortcut": "Shift+F5", "command": "workbench.action.debug.stop" },
+        { "title": "切换断点", "shortcut": "F9", "command": "editor.debug.action.toggleBreakpoint" },
+        { "title": "关闭当前编辑器", "shortcut": "Ctrl+W", "command": "workbench.action.closeActiveEditor" },
+        { "title": "向左拆分编辑器", "shortcut": "Ctrl+\\", "command": "workbench.action.splitEditor" }
+      ]
+    }
+  ]
+}

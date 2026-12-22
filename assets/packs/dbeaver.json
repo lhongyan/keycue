@@ -1,0 +1,23 @@
+{
+  "match": ["dbeaver", "dbeaver-ce"],
+  "title": "DBeaver",
+  "groups": [
+    {
+      "name": "SQL 编辑器",
+      "items": [
+        { "title": "执行 SQL 语句", "shortcut": "Ctrl+Enter" },
+        { "title": "执行脚本", "shortcut": "Alt+X" },
+        { "title": "代码补全", "shortcut": "Ctrl+Space" },
+        { "title": "格式化 SQL", "shortcut": "Ctrl+Shift+F" },
+        { "title": "打开 SQL 编辑器", "shortcut": "F3" },
+        { "title": "注释行", "shortcut": "Ctrl+/" },
+        { "title": "事务提交", "shortcut": "Ctrl+Alt+Z" },
+        { "title": "事务回滚", "shortcut": "Ctrl+Shift+Z" },
+        { "title": "撤销", "shortcut": "Ctrl+Z" },
+        { "title": "重做", "shortcut": "Ctrl+Y" },
+        { "title": "保存连接脚本", "shortcut": "Ctrl+S" },
+        { "title": "查找", "shortcut": "Ctrl+F" }
+      ]
+    }
+  ]
+}

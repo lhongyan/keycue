@@ -1,0 +1,21 @@
+{
+  "match": ["feishu", "lark", "bytedance-feishu"],
+  "title": "飞书 / Lark",
+  "groups": [
+    {
+      "name": "飞书",
+      "items": [
+        { "title": "搜索", "shortcut": "Ctrl+F" },
+        { "title": "搜索所有内容", "shortcut": "Ctrl+Shift+F" },
+        { "title": "复制", "shortcut": "Ctrl+C" },
+        { "title": "粘贴", "shortcut": "Ctrl+V" },
+        { "title": "剪切", "shortcut": "Ctrl+X" },
+        { "title": "全选", "shortcut": "Ctrl+A" },
+        { "title": "撤销", "shortcut": "Ctrl+Z" },
+        { "title": "放大界面", "shortcut": "Ctrl+=" },
+        { "title": "缩小界面", "shortcut": "Ctrl+-" },
+        { "title": "恢复缩放", "shortcut": "Ctrl+0" }
+      ]
+    }
+  ]
+}

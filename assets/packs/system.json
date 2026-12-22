@@ -1,0 +1,21 @@
+{
+  "match": ["*"],
+  "title": "KDE 全局",
+  "groups": [
+    {
+      "name": "系统快捷键",
+      "items": [
+        { "title": "切换窗口（后退导航）", "shortcut": "Alt+Tab" },
+        { "title": "反向切换窗口", "shortcut": "Alt+Shift+Tab" },
+        { "title": "关闭当前窗口", "shortcut": "Alt+F4" },
+        { "title": "窗口操作菜单", "shortcut": "Alt+F3" },
+        { "title": "运行命令 KRunner", "shortcut": "Alt+F2" },
+        { "title": "最大化窗口", "shortcut": "Alt+F10" },
+        { "title": "最小化窗口", "shortcut": "Alt+F9" },
+        { "title": "屏幕截图", "shortcut": "Print" },
+        { "title": "切换到下一个桌面", "shortcut": "Ctrl+Alt+Right" },
+        { "title": "切换到上一个桌面", "shortcut": "Ctrl+Alt+Left" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "match": ["utools"],
+  "title": "uTools",
+  "groups": [
+    {
+      "name": "uTools",
+      "items": [
+        { "title": "唤醒 uTools 搜索框", "shortcut": "Alt+Space" },
+        { "title": "退出 uTools 窗口", "shortcut": "Esc" },
+        { "title": "复制", "shortcut": "Ctrl+C" },
+        { "title": "粘贴", "shortcut": "Ctrl+V" },
+        { "title": "全选", "shortcut": "Ctrl+A" },
+        { "title": "撤销", "shortcut": "Ctrl+Z" },
+        { "title": "确认执行", "shortcut": "Return" },
+        { "title": "上下选择", "shortcut": "Down" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "match": ["jetbrains-idea", "jetbrains-pycharm", "jetbrains-webstorm", "jetbrains-rustrover", "jetbrains-clion", "jetbrains-goland", "idea", "pycharm", "webstorm"],
+  "title": "JetBrains IDE",
+  "groups": [
+    {
+      "name": "导航搜索",
+      "items": [
+        { "title": "查找类", "shortcut": "Ctrl+N" },
+        { "title": "查找文件", "shortcut": "Ctrl+Shift+N" },
+        { "title": "查找符号", "shortcut": "Ctrl+Alt+Shift+N" },
+        { "title": "最近文件", "shortcut": "Ctrl+E" },
+        { "title": "最近更改的文件", "shortcut": "Ctrl+Shift+E" },
+        { "title": "跳转到行", "shortcut": "Ctrl+G" },
+        { "title": "搜索所有位置", "shortcut": "Ctrl+Shift+F" }
+      ]
+    },
+    {
+      "name": "代码操作",
+      "items": [
+        { "title": "快速修复", "shortcut": "Alt+Enter" },
+        { "title": "生成代码", "shortcut": "Alt+Insert" },
+        { "title": "智能补全", "shortcut": "Ctrl+Shift+Space" },
+        { "title": "代码补全", "shortcut": "Ctrl+Space" },
+        { "title": "参数信息", "shortcut": "Ctrl+P" },
+        { "title": "重构重命名", "shortcut": "Shift+F6" },
+        { "title": "提取变量", "shortcut": "Ctrl+Alt+V" },
+        { "title": "提取方法", "shortcut": "Ctrl+Alt+M" },
+        { "title": "行注释", "shortcut": "Ctrl+/" },
+        { "title": "块注释", "shortcut": "Ctrl+Shift+/" },
+        { "title": "格式化代码", "shortcut": "Ctrl+Alt+L" },
+        { "title": "优化导入", "shortcut": "Ctrl+Alt+O" },
+        { "title": "复制当前行", "shortcut": "Ctrl+D" }
+      ]
+    },
+    {
+      "name": "运行调试",
+      "items": [
+        { "title": "运行上下文", "shortcut": "Shift+F10" },
+        { "title": "调试上下文", "shortcut": "Shift+F9" },
+        { "title": "重新运行", "shortcut": "Ctrl+F5" },
+        { "title": "停止运行", "shortcut": "Ctrl+F2" },
+        { "title": "切换断点", "shortcut": "Ctrl+F8" },
+        { "title": "单步跳过", "shortcut": "F8" },
+        { "title": "单步步入", "shortcut": "F7" },
+        { "title": "恢复程序", "shortcut": "F9" }
+      ]
+    }
+  ]
+}
