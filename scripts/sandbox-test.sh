@@ -326,6 +326,31 @@ sleep 0.8
 MAP_T1=$(xwininfo -id "$POPUP_XID" | grep "Map State")
 echo "after --toggle 1: $MAP_T1"
 echo "$MAP_T1" | grep -q "IsViewable" || { echo "FAIL: --toggle did not open popup"; exit 1; }
+
+# Bracket page keys must be consumed by grid navigation (not typed into the search box):
+# ] pages down, [ returns to 0, then xjc + Enter must execute 新建窗口 (counter 1 -> 2) and close.
+xdotool windowfocus "$POPUP_XID"
+xdotool key --clearmodifiers bracketright
+sleep 0.2
+xdotool key --clearmodifiers bracketleft
+sleep 0.2
+xdotool type --delay 30 xjc
+sleep 0.5
+xdotool key --clearmodifiers Return
+sleep 1.2
+MAP_AFTER_BRACKET=$(xwininfo -id "$POPUP_XID" | grep "Map State" || true)
+NEW_COUNT2=$(cat "$WORK/newwin.txt")
+echo "after ] [ + xjc + Enter: $MAP_AFTER_BRACKET, newwin=$NEW_COUNT2"
+echo "$MAP_AFTER_BRACKET" | grep -q "IsViewable" && { echo "FAIL: brackets leaked into search query"; exit 1; }
+[ "$NEW_COUNT2" = "2" ] || { echo "FAIL: expected newwin=2 after bracket paging test, got $NEW_COUNT2"; exit 1; }
+echo "PASS: [ ] page navigation consumed cleanly without polluting search input"
+
+# Reopen via --toggle to test second toggle closes.
+xdotool windowfocus "$XID"
+"$KEYCUE_BIN" --toggle
+sleep 0.8
+MAP_T1B=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "$MAP_T1B" | grep -q "IsViewable" || { echo "FAIL: --toggle did not reopen popup"; exit 1; }
 "$KEYCUE_BIN" --toggle
 sleep 0.8
 MAP_T2=$(xwininfo -id "$POPUP_XID" | grep "Map State")

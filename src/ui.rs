@@ -327,8 +327,22 @@ impl KeyCueApp {
             down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
             tab_fwd = i.consume_key(Modifiers::NONE, Key::Tab);
             tab_back = i.consume_key(Modifiers::SHIFT, Key::Tab);
-            pg_up = i.consume_key(Modifiers::NONE, Key::PageUp);
-            pg_dn = i.consume_key(Modifiers::NONE, Key::PageDown);
+            let pg_key_up = i.consume_key(Modifiers::NONE, Key::PageUp);
+            let br_up = i.consume_key(Modifiers::NONE, Key::OpenBracket)
+                | i.consume_key(Modifiers::SHIFT, Key::OpenBracket);
+            let pg_key_dn = i.consume_key(Modifiers::NONE, Key::PageDown);
+            let br_dn = i.consume_key(Modifiers::NONE, Key::CloseBracket)
+                | i.consume_key(Modifiers::SHIFT, Key::CloseBracket);
+            if br_up {
+                i.events
+                    .retain(|ev| !matches!(ev, egui::Event::Text(t) if t == "[" || t == "{"));
+            }
+            if br_dn {
+                i.events
+                    .retain(|ev| !matches!(ev, egui::Event::Text(t) if t == "]" || t == "}"));
+            }
+            pg_up = pg_key_up || br_up;
+            pg_dn = pg_key_dn || br_dn;
             enter = i.consume_key(Modifiers::NONE, Key::Enter);
             esc = i.consume_key(Modifiers::NONE, Key::Escape);
         });
@@ -347,9 +361,9 @@ impl KeyCueApp {
             } else if tab_back {
                 self.selected = move_index(self.selected, len, -1);
             } else if pg_up {
-                self.selected = move_index(self.selected, len, -(cols as isize) * 3);
+                self.selected = move_index(self.selected, len, -page_step(cols));
             } else if pg_dn {
-                self.selected = move_index(self.selected, len, (cols as isize) * 3);
+                self.selected = move_index(self.selected, len, page_step(cols));
             }
         }
 
@@ -462,6 +476,20 @@ fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &st
         }
     }
     total_w
+}
+
+fn page_step(cols: usize) -> isize {
+    (cols.max(1) as isize) * 8
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn page_step_is_eight_rows() {
+        assert_eq!(super::page_step(2), 16);
+        assert_eq!(super::page_step(3), 24);
+        assert_eq!(super::page_step(0), 8);
+    }
 }
 
 fn paint_magnifier(ui: &mut egui::Ui) {
@@ -831,7 +859,7 @@ impl eframe::App for KeyCueApp {
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
-                                    RichText::new("↑↓ 选择    Tab 切换    Enter 执行    Esc 关闭")
+                                    RichText::new("↑↓ 选择   [ ] 翻页   Enter 执行   Esc 关闭")
                                         .font(theme::font_regular(11.0))
                                         .color(theme::TEXT_SECONDARY),
                                 );
