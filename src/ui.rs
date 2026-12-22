@@ -779,11 +779,7 @@ impl eframe::App for KeyCueApp {
                         egui::ScrollArea::vertical()
                             .id_salt("keycue_scroll")
                             .auto_shrink([false, false])
-                            .max_height(if self.search_mode {
-                                (ui.available_height() - 40.0).max(80.0)
-                            } else {
-                                ui.available_height().max(80.0)
-                            })
+                            .max_height((ui.available_height() - 44.0).max(80.0))
                             .show(ui, |ui| {
                                 ui.set_width(content_w);
                                 if cur_filtered.is_empty() {
@@ -989,16 +985,15 @@ impl eframe::App for KeyCueApp {
                             self.request_execute(item, wctx);
                         }
 
-                        if self.search_mode {
-                            ui.add_space(5.0);
-                            let line_y = ui.cursor().top();
-                            ui.painter().line_segment(
-                                [egui::pos2(ui.cursor().left(), line_y), egui::pos2(ui.cursor().right(), line_y)],
-                                Stroke::new(1.0, theme::BORDER_PANEL),
-                            );
-                            ui.add_space(5.0);
+                        ui.add_space(5.0);
+                        let line_y = ui.cursor().top();
+                        ui.painter().line_segment(
+                            [egui::pos2(ui.cursor().left(), line_y), egui::pos2(ui.cursor().right(), line_y)],
+                            Stroke::new(1.0, theme::BORDER_PANEL),
+                        );
+                        ui.add_space(5.0);
 
-                            // Vim-style bottom-left command line: ':query' plus inline completion hint.
+                        if self.search_mode {
                             // Paint prompt and hint galley centered on TextEdit's exact galley line so baselines match.
                             let cands = crate::search::completion_candidates(&self.items, &cur_filtered, &self.query, 8);
                             let hint_text = cands.first().map(|cand| {
@@ -1088,6 +1083,10 @@ impl eframe::App for KeyCueApp {
                                 }
                             }
                             r.request_focus();
+                        } else {
+                            // Reserve the fixed command-line row slot below the separator in normal mode
+                            // so the line and grid height never shift when toggling ':' input.
+                            ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::hover());
                         }
                     });
             });
