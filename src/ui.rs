@@ -779,7 +779,11 @@ impl eframe::App for KeyCueApp {
                         egui::ScrollArea::vertical()
                             .id_salt("keycue_scroll")
                             .auto_shrink([false, false])
-                            .max_height((ui.available_height() - 38.0).max(80.0))
+                            .max_height(if self.search_mode {
+                                (ui.available_height() - 40.0).max(80.0)
+                            } else {
+                                ui.available_height().max(80.0)
+                            })
                             .show(ui, |ui| {
                                 ui.set_width(content_w);
                                 if cur_filtered.is_empty() {
@@ -985,15 +989,15 @@ impl eframe::App for KeyCueApp {
                             self.request_execute(item, wctx);
                         }
 
-                        ui.add_space(6.0);
-                        let line_y = ui.cursor().top();
-                        ui.painter().line_segment(
-                            [egui::pos2(ui.cursor().left(), line_y), egui::pos2(ui.cursor().right(), line_y)],
-                            Stroke::new(1.0, theme::BORDER_PANEL),
-                        );
-                        ui.add_space(6.0);
-
                         if self.search_mode {
+                            ui.add_space(5.0);
+                            let line_y = ui.cursor().top();
+                            ui.painter().line_segment(
+                                [egui::pos2(ui.cursor().left(), line_y), egui::pos2(ui.cursor().right(), line_y)],
+                                Stroke::new(1.0, theme::BORDER_PANEL),
+                            );
+                            ui.add_space(5.0);
+
                             // Vim-style bottom-left command line: ':query' plus inline completion hint.
                             // Paint prompt and hint galley centered on TextEdit's exact galley line so baselines match.
                             let cands = crate::search::completion_candidates(&self.items, &cur_filtered, &self.query, 8);
@@ -1084,21 +1088,6 @@ impl eframe::App for KeyCueApp {
                                 }
                             }
                             r.request_focus();
-                        } else {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("{} / {} 个快捷键", cur_filtered.len(), self.items.len()))
-                                        .font(theme::font_regular(11.0))
-                                        .color(theme::TEXT_MUTED),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(
-                                        RichText::new("hjkl 移动   Ctrl+B/F 翻页   : 搜索   Enter 执行   Esc 关闭")
-                                            .font(theme::font_regular(11.0))
-                                            .color(theme::TEXT_SECONDARY),
-                                    );
-                                });
-                            });
                         }
                     });
             });

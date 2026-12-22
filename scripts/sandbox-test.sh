@@ -381,7 +381,7 @@ from PIL import Image
 wx, wy, ww, wh = map(int, sys.argv[1:5])
 im = Image.open(sys.argv[5]).convert('RGB')
 ys = []
-for y in range(wy + 50, wy + wh - 45):
+for y in range(wy + 45, wy + wh - 28):
     for x in range(wx + 30, wx + ww - 40, 4):
         r, g, b = im.getpixel((x, y))
         if abs(r - 50) <= 3 and abs(g - 38) <= 3 and abs(b - 36) <= 3:
