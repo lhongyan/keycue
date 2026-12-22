@@ -299,26 +299,69 @@ echo "$MAP_AFTER_L" | grep -q "IsViewable" && { echo "FAIL: popup still open aft
 [ "$NEW_0" = "0" ] && [ "$INC_L" = "2" ] || { echo "FAIL: 'l' did not move cursor to index 1 (Increment Counter)"; cat "$WORK/gui.log"; exit 1; }
 echo "PASS: Normal mode 'l' moved cursor right and Enter executed item index 1"
 
-# 4b. '/' enters search mode: type pinyin 'xjc' -> Enter executes 新建窗口 (newwin 0 -> 1) and closes.
+# 4b. ':' enters bottom-left command mode: type pinyin 'xjc' -> Tab completion fills 新建窗口 -> Enter executes (newwin 0 -> 1).
 xdotool windowfocus "$XID"
 xdotool key --clearmodifiers alt+shift+space
 sleep 1.2
 MAP_REOPEN=$(xwininfo -id "$POPUP_XID" | grep "Map State")
 echo "$MAP_REOPEN" | grep -q "IsViewable" || { echo "FAIL: popup did not reopen"; exit 1; }
 xdotool windowfocus "$POPUP_XID"
-xdotool key --clearmodifiers slash
+xdotool key --clearmodifiers colon
 sleep 0.3
 xdotool type --delay 40 xjc
 sleep 0.6
 import -display "$DISPLAY" -window root /tmp/keycue_sandbox_shot2.png
+
+# Measure bottom prompt strip text extent before Tab (should include wide '[Tab -> ...]' hint).
+eval $(xwininfo -id "$POPUP_XID" | awk '/Absolute upper-left X/{printf "WX=%s ", $4} /Absolute upper-left Y/{printf "WY=%s ", $4} /^[ \t]*Width:/{printf "WW=%s ", $2} /^[ \t]*Height:/{printf "WH=%s ", $2}')
+python3 - "$WX" "$WY" "$WW" "$WH" <<'PY' > "$WORK/cmdline_before.txt"
+import sys
+from PIL import Image
+wx, wy, ww, wh = map(int, sys.argv[1:5])
+im = Image.open('/tmp/keycue_sandbox_shot2.png').convert('RGB')
+x0, x1 = wx + 20, wx + ww - 20
+y0, y1 = wy + wh - 58, wy + wh - 16
+max_x = x0
+for y in range(y0, y1):
+    for x in range(x0, x1):
+        r, g, b = im.getpixel((x, y))
+        if r + g + b > 180:
+            max_x = max(max_x, x)
+print(max_x - x0)
+PY
+
+xdotool key --clearmodifiers Tab
+sleep 0.6
+import -display "$DISPLAY" -window root /tmp/keycue_sandbox_tab.png
+python3 - "$WX" "$WY" "$WW" "$WH" "$WORK/cmdline_before.txt" <<'PY'
+import sys
+from PIL import Image
+wx, wy, ww, wh = map(int, sys.argv[1:5])
+before_w = int(open(sys.argv[5]).read().strip())
+im = Image.open('/tmp/keycue_sandbox_tab.png').convert('RGB')
+x0, x1 = wx + 20, wx + ww - 20
+y0, y1 = wy + wh - 58, wy + wh - 16
+max_x = x0
+for y in range(y0, y1):
+    for x in range(x0, x1):
+        r, g, b = im.getpixel((x, y))
+        if r + g + b > 180:
+            max_x = max(max_x, x)
+after_w = max_x - x0
+print(f"bottom prompt text extent: before Tab={before_w}px, after Tab={after_w}px")
+assert after_w > 20, "after Tab prompt should contain completed ':新建窗口' text"
+assert after_w < before_w - 40, f"expected Tab completion to replace query and drop hint ({before_w} -> {after_w})"
+PY
+echo "PASS: ':' prompt shows completion hint and Tab fills candidate into query"
+
 xdotool key Return
 sleep 1.2
 MAP_AFTER_ENTER=$(xwininfo -id "$POPUP_XID" | grep "Map State" || true)
 NEW_COUNT=$(cat "$WORK/newwin.txt")
-echo "after '/' + 'xjc' + Enter: $MAP_AFTER_ENTER, newwin=$NEW_COUNT"
+echo "after ':' + 'xjc' + Tab + Enter: $MAP_AFTER_ENTER, newwin=$NEW_COUNT"
 echo "$MAP_AFTER_ENTER" | grep -q "IsViewable" && { echo "FAIL: popup still open after search Enter"; cat "$WORK/gui.log"; exit 1; }
-[ "$NEW_COUNT" = "1" ] || { echo "FAIL: expected newwin=1 after pinyin search, got $NEW_COUNT"; cat "$WORK/gui.log"; exit 1; }
-echo "PASS: '/' search + pinyin 'xjc' + Enter executed menu command and closed popup"
+[ "$NEW_COUNT" = "1" ] || { echo "FAIL: expected newwin=1 after Tab completion + Enter, got $NEW_COUNT"; cat "$WORK/gui.log"; exit 1; }
+echo "PASS: ':' search + Tab completion + Enter executed completed item and closed popup"
 
 # 4c. Ctrl+F / Ctrl+B paging keys + h/j/k navigation keys are consumed cleanly, Esc closes popup in Normal mode.
 xdotool windowfocus "$XID"
@@ -341,12 +384,12 @@ echo "$MAP_AFTER_PG" | grep -q "IsViewable" && { echo "FAIL: popup still open af
 [ "$NEW_COUNT_PG" = "2" ] || { echo "FAIL: expected newwin=2 after Ctrl+B/F + h test, got $NEW_COUNT_PG"; exit 1; }
 echo "PASS: Ctrl+B/Ctrl+F paging and hjkl keys consumed cleanly"
 
-# 4d. Two-stage Esc: in '/' search mode first Esc returns to Normal mode without closing popup, second Esc closes it.
+# 4d. Two-stage Esc: in ':' search mode first Esc returns to Normal mode without closing popup, second Esc closes it.
 xdotool windowfocus "$XID"
 xdotool key --clearmodifiers alt+shift+space
 sleep 1.2
 xdotool windowfocus "$POPUP_XID"
-xdotool key --clearmodifiers slash
+xdotool key --clearmodifiers colon
 sleep 0.3
 xdotool key --clearmodifiers Escape
 sleep 0.5

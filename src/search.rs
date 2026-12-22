@@ -95,6 +95,33 @@ pub fn match_highlights(title: &str, shortcut: &str, query: &str) -> (Vec<usize>
     (title_indices, shortcut_hit)
 }
 
+pub fn completion_candidates(
+    items: &[ShortcutItem],
+    filtered: &[usize],
+    query: &str,
+    limit: usize,
+) -> Vec<String> {
+    let q = query.trim();
+    if q.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for &idx in filtered {
+        let Some(it) = items.get(idx) else { continue };
+        let title = it.title.trim();
+        if title.is_empty() || title == q {
+            continue;
+        }
+        if !out.iter().any(|t| t == title) {
+            out.push(title.to_string());
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
+}
+
 pub fn filter_items(
     items: &[ShortcutItem],
     metas: &[ItemMeta],
@@ -165,7 +192,28 @@ pub fn move_index(current: usize, len: usize, delta: isize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{filter_items, match_highlights, move_index, ItemMeta};
+    use super::{completion_candidates, filter_items, match_highlights, move_index, ItemMeta};
+
+    #[test]
+    fn completion_candidates_dedup_skip_exact_and_cap_limit() {
+        let items = vec![
+            item("文件", "新建窗口", "Ctrl+N"),
+            item("文件", "新建标签页", "Ctrl+T"),
+            item("文件", "新建窗口", "Ctrl+Alt+N"),
+            item("文件", "关闭窗口", "Ctrl+W"),
+        ];
+        let filtered = vec![0, 1, 2, 2];
+        assert_eq!(
+            completion_candidates(&items, &filtered, "新", 10),
+            vec!["新建窗口".to_string(), "新建标签页".to_string()]
+        );
+        assert_eq!(
+            completion_candidates(&items, &filtered, "新建窗口", 10),
+            vec!["新建标签页".to_string()]
+        );
+        assert_eq!(completion_candidates(&items, &filtered, "新", 1).len(), 1);
+        assert!(completion_candidates(&items, &filtered, " ", 10).is_empty());
+    }
 
     #[test]
     fn highlights_pinyin_initials_and_direct_chars() {

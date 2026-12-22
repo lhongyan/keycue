@@ -149,6 +149,8 @@ pub struct KeyCueApp {
     metas: Vec<ItemMeta>,
     query: String,
     search_mode: bool,
+    prompt_char: char,
+    completion_move_cursor_end: bool,
     selected: usize,
     scanning: bool,
     last_scrolled_sel: Option<usize>,
@@ -194,6 +196,8 @@ impl KeyCueApp {
             metas: Vec::new(),
             query: String::new(),
             search_mode: false,
+            prompt_char: ':',
+            completion_move_cursor_end: false,
             selected: 0,
             scanning: false,
             last_scrolled_sel: None,
@@ -210,6 +214,7 @@ impl KeyCueApp {
         self.scanning = false;
         self.query.clear();
         self.search_mode = false;
+        self.completion_move_cursor_end = false;
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     }
 
@@ -225,6 +230,8 @@ impl KeyCueApp {
         self.opened_at = Instant::now();
         self.query.clear();
         self.search_mode = false;
+        self.prompt_char = ':';
+        self.completion_move_cursor_end = false;
         self.selected = 0;
         self.last_scrolled_sel = None;
         self.gen = self.gen.wrapping_add(1).max(1);
@@ -321,12 +328,21 @@ impl KeyCueApp {
         let mut enter = false;
 
         if self.search_mode {
-            // Search mode: let normal characters flow into the search field, intercept only
-            // navigation keys (Up/Down, Ctrl+B/F), Enter and Esc (Esc returns to normal mode).
+            // Search mode: let normal characters flow into the prompt, intercept only
+            // navigation keys (Up/Down, Ctrl+B/F), Tab completion, Enter and Esc.
             let mut exit_search = false;
+            let mut tab_complete = false;
             ctx.input_mut(|i| {
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
                     exit_search = true;
+                    return;
+                }
+                if i.consume_key(Modifiers::NONE, Key::Tab) {
+                    tab_complete = true;
+                    return;
+                }
+                if i.consume_key(Modifiers::SHIFT, Key::Tab) {
+                    // Consume Shift+Tab too so focus never leaves the command prompt.
                     return;
                 }
                 let up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
@@ -347,14 +363,27 @@ impl KeyCueApp {
             if exit_search {
                 self.search_mode = false;
                 self.query.clear();
+                self.completion_move_cursor_end = false;
                 self.selected = 0;
                 ctx.request_repaint();
+                return None;
+            }
+            if tab_complete {
+                let ranked = filter_items(&self.items, &self.metas, &self.query, self.config.show_unbound_items);
+                let cands = crate::search::completion_candidates(&self.items, &ranked, &self.query, 8);
+                if let Some(first) = cands.first() {
+                    self.query = first.clone();
+                    self.selected = 0;
+                    self.completion_move_cursor_end = true;
+                    ctx.request_repaint();
+                }
                 return None;
             }
         } else {
             // Normal mode: no text input widget exists, so hjkl and / are pure navigation.
             let mut close_popup = false;
             let mut open_search = false;
+            let mut open_colon_char: Option<char> = None;
             ctx.input_mut(|i| {
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
                     close_popup = true;
@@ -379,8 +408,24 @@ impl KeyCueApp {
                 } else if i.consume_key(Modifiers::NONE, Key::Tab) {
                     delta = Some(1);
                 }
-                if i.consume_key(Modifiers::NONE, Key::Slash) {
+                let colon_key = i.consume_key(Modifiers::SHIFT, Key::Semicolon)
+                    | i.consume_key(Modifiers::SHIFT, Key::Colon)
+                    | i.consume_key(Modifiers::NONE, Key::Colon)
+                    | i.consume_key(Modifiers::NONE, Key::Slash);
+                if colon_key {
                     open_search = true;
+                    open_colon_char = Some(':');
+                }
+                let text_colon = i.events.iter().find_map(|ev| match ev {
+                    egui::Event::Text(t) if t == ":" => Some(':'),
+                    egui::Event::Text(t) if t == "：" => Some('：'),
+                    _ => None,
+                });
+                if let Some(c) = text_colon {
+                    i.events
+                        .retain(|ev| !matches!(ev, egui::Event::Text(t) if t == ":" || t == "："));
+                    open_search = true;
+                    open_colon_char = Some(c);
                 }
                 enter = i.consume_key(Modifiers::NONE, Key::Enter);
             });
@@ -390,8 +435,10 @@ impl KeyCueApp {
             }
             if open_search {
                 self.search_mode = true;
+                self.prompt_char = open_colon_char.unwrap_or(':');
                 self.query.clear();
                 self.selected = 0;
+                self.completion_move_cursor_end = false;
                 ctx.request_repaint();
                 return None;
             }
@@ -692,7 +739,7 @@ impl eframe::App for KeyCueApp {
                                     let state_txt = if self.scanning {
                                         "正在读取菜单…".to_string()
                                     } else {
-                                        format!("按 / 搜索  ·  共 {} 项", self.items.len())
+                                        format!("按 : 搜索  ·  共 {} 项", self.items.len())
                                     };
                                     ui.label(RichText::new(state_txt).font(theme::font_regular(11.0)).color(theme::TEXT_MUTED));
                                 }
@@ -886,15 +933,48 @@ impl eframe::App for KeyCueApp {
                         ui.add_space(6.0);
 
                         if self.search_mode {
-                            // Vim-style bottom-left command line: '/query' directly on the status bar, no box.
+                            // Vim-style bottom-left command line: ':query' plus inline completion hint.
+                            let cands = crate::search::completion_candidates(&self.items, &cur_filtered, &self.query, 8);
+                            let preview_label = cands.first().map(|cand| {
+                                let short = theme::ellipsize_with(cand, 170.0, |s| {
+                                    ui.painter()
+                                        .layout_no_wrap(s.to_string(), theme::font_regular(11.0), theme::TEXT_MUTED)
+                                        .size()
+                                        .x
+                                });
+                                format!("  [Tab → {short}]")
+                            });
+                            let prompt_font = theme::font_regular(12.5);
+                            let q_width = ui
+                                .painter()
+                                .layout_no_wrap(self.query.clone(), prompt_font.clone(), theme::TEXT_PRIMARY)
+                                .size()
+                                .x;
+                            let hint_w = preview_label
+                                .as_ref()
+                                .map(|s| {
+                                    ui.painter()
+                                        .layout_no_wrap(s.clone(), theme::font_regular(11.0), theme::TEXT_MUTED)
+                                        .size()
+                                        .x
+                                })
+                                .unwrap_or(0.0);
+                            let avail = ui.available_width();
+                            let edit_w = (q_width + 24.0).clamp(28.0, (avail - hint_w - 24.0).max(28.0));
+
+                            let search_id = egui::Id::unique("keycue_search_input");
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
-                                ui.label(RichText::new("/").font(theme::font_regular(12.5)).color(theme::ACCENT));
+                                ui.label(
+                                    RichText::new(self.prompt_char.to_string())
+                                        .font(prompt_font.clone())
+                                        .color(theme::ACCENT),
+                                );
                                 let r = ui.add(
                                     TextEdit::singleline(&mut self.query)
-                                        .id(egui::Id::unique("keycue_search_input"))
-                                        .desired_width(f32::INFINITY)
-                                        .font(theme::font_regular(12.5))
+                                        .id(search_id)
+                                        .desired_width(edit_w)
+                                        .font(prompt_font)
                                         .text_color(theme::TEXT_PRIMARY)
                                         .frame(
                                             egui::Frame::default()
@@ -908,7 +988,25 @@ impl eframe::App for KeyCueApp {
                                     self.selected = 0;
                                     ctx.request_repaint();
                                 }
+                                if self.completion_move_cursor_end {
+                                    self.completion_move_cursor_end = false;
+                                    if let Some(mut st) =
+                                        egui::widgets::text_edit::TextEditState::load(&ctx, search_id)
+                                    {
+                                        st.cursor.set_char_range(Some(egui::text::CCursorRange::one(
+                                            egui::text::CCursor::end_of_str(&self.query),
+                                        )));
+                                        st.store(&ctx, search_id);
+                                    }
+                                }
                                 r.request_focus();
+                                if let Some(lbl) = preview_label {
+                                    ui.label(
+                                        RichText::new(lbl)
+                                            .font(theme::font_regular(11.0))
+                                            .color(theme::TEXT_MUTED),
+                                    );
+                                }
                             });
                         } else {
                             ui.horizontal(|ui| {
@@ -919,7 +1017,7 @@ impl eframe::App for KeyCueApp {
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
-                                        RichText::new("hjkl 移动    Ctrl+B/F 翻页    / 搜索    Enter 执行    Esc 关闭")
+                                        RichText::new("hjkl 移动   Ctrl+B/F 翻页   : 搜索   Enter 执行   Esc 关闭")
                                             .font(theme::font_regular(11.0))
                                             .color(theme::TEXT_SECONDARY),
                                     );
