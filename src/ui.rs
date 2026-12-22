@@ -169,6 +169,8 @@ pub struct KeyCueApp {
 impl KeyCueApp {
     pub fn new(cc: &eframe::CreationContext<'_>, config: Config, ui_rx: mpsc::Receiver<UiMsg>, work_tx: mpsc::Sender<WorkMsg>) -> Self {
         load_cjk_fonts(&cc.egui_ctx);
+        // Solid cursor avoids waking up the GPU/compositor twice a second while overlay is idle.
+        cc.egui_ctx.global_style_mut(|style| style.visuals.text_cursor.blink = false);
         let (x11_conn, x11_root) = match x11::open_x11() {
             Ok((c, sn)) => {
                 let r = x11::root_window(&c, sn);
