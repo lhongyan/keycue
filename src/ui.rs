@@ -911,7 +911,7 @@ impl eframe::App for KeyCueApp {
                                                 } else {
                                                     measure_keycaps(ui, &item.shortcut)
                                                 };
-                                                let left_pad = if is_sel { 11.0 } else { 10.0 };
+                                                let left_pad = 10.0;
                                                 let title_max_w =
                                                     (cell_w - left_pad - 10.0 - if keycaps_w > 0.0 { keycaps_w + 10.0 } else { 0.0 })
                                                         .max(20.0);
@@ -969,7 +969,11 @@ impl eframe::App for KeyCueApp {
                                             }
                                         });
                                         if row.contains(&self.selected) && self.last_scrolled_sel != Some(self.selected) {
-                                            ui.scroll_to_rect(row_rect, None);
+                                            ui.scroll_to_rect_animation(
+                                                row_rect,
+                                                None,
+                                                egui::style::ScrollAnimation::none(),
+                                            );
                                             self.last_scrolled_sel = Some(self.selected);
                                         }
                                     }
@@ -1041,7 +1045,7 @@ impl eframe::App for KeyCueApp {
                                     .desired_width(edit_w)
                                     .font(prompt_font)
                                     .text_color(theme::TEXT_PRIMARY)
-                                    .vertical_align(Align::Center)
+                                    .align(egui::Align2::LEFT_CENTER)
                                     .frame(
                                         egui::Frame::default()
                                             .fill(Color32::TRANSPARENT)
