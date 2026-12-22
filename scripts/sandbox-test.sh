@@ -284,39 +284,81 @@ FOCUSED_WID=$(xdotool getwindowfocus)
 echo "focused window after hotkey = $FOCUSED_WID (popup=$POPUP_XID)"
 import -display "$DISPLAY" -window root /tmp/keycue_sandbox_shot1.png
 
-# Type pinyin initials for 新建窗口 (xjc) into search box.
-xdotool type --delay 40 xjc
-sleep 0.6
-import -display "$DISPLAY" -window root /tmp/keycue_sandbox_shot2.png
-
-# Execute selected item with Enter.
-xdotool key Return
+# 4a. Normal mode (no search box): press 'l' (move right from index 0 to index 1) then Enter.
+# Visual order index 0 = 新建窗口, index 1 = Increment Counter (already count=1 from STEP 2 -> becomes 2).
+xdotool windowfocus "$POPUP_XID"
+xdotool key --clearmodifiers l
+sleep 0.3
+xdotool key --clearmodifiers Return
 sleep 1.2
-MAP_AFTER_ENTER=$(xwininfo -id "$POPUP_XID" | grep "Map State" || true)
-echo "after Enter: $MAP_AFTER_ENTER"
-NEW_COUNT=$(cat "$WORK/newwin.txt")
-INC_COUNT2=$(cat "$WORK/count.txt")
-echo "after Enter counters: newwin=$NEW_COUNT inc=$INC_COUNT2"
-echo "$MAP_AFTER_ENTER" | grep -q "IsViewable" && { echo "FAIL: popup still open after Enter"; exit 1; }
-if [ "$NEW_COUNT" != "1" ] && [ "$INC_COUNT2" -lt 2 ]; then
-    echo "FAIL: neither DoAction nor key fallback executed selected menu item"
-    cat "$WORK/gui.log"
-    exit 1
-fi
-echo "PASS: hotkey -> popup -> pinyin search 'xjc' -> Enter executed menu command and closed popup"
+MAP_AFTER_L=$(xwininfo -id "$POPUP_XID" | grep "Map State" || true)
+NEW_0=$(cat "$WORK/newwin.txt")
+INC_L=$(cat "$WORK/count.txt")
+echo "after 'l' + Enter: $MAP_AFTER_L, newwin=$NEW_0 inc=$INC_L"
+echo "$MAP_AFTER_L" | grep -q "IsViewable" && { echo "FAIL: popup still open after l+Enter"; cat "$WORK/gui.log"; exit 1; }
+[ "$NEW_0" = "0" ] && [ "$INC_L" = "2" ] || { echo "FAIL: 'l' did not move cursor to index 1 (Increment Counter)"; cat "$WORK/gui.log"; exit 1; }
+echo "PASS: Normal mode 'l' moved cursor right and Enter executed item index 1"
 
-# Reopen with hotkey and close with Esc.
+# 4b. '/' enters search mode: type pinyin 'xjc' -> Enter executes 新建窗口 (newwin 0 -> 1) and closes.
 xdotool windowfocus "$XID"
 xdotool key --clearmodifiers alt+shift+space
 sleep 1.2
 MAP_REOPEN=$(xwininfo -id "$POPUP_XID" | grep "Map State")
-echo "after second hotkey: $MAP_REOPEN"
-echo "$MAP_REOPEN" | grep -q "IsViewable" || { echo "FAIL: popup did not reopen on second hotkey"; exit 1; }
-xdotool key Escape
-sleep 0.8
-MAP_AFTER_ESC=$(xwininfo -id "$POPUP_XID" | grep "Map State")
-echo "after Esc: $MAP_AFTER_ESC"
-echo "$MAP_AFTER_ESC" | grep -q "IsViewable" && { echo "FAIL: Esc did not close popup"; exit 1; }
+echo "$MAP_REOPEN" | grep -q "IsViewable" || { echo "FAIL: popup did not reopen"; exit 1; }
+xdotool windowfocus "$POPUP_XID"
+xdotool key --clearmodifiers slash
+sleep 0.3
+xdotool type --delay 40 xjc
+sleep 0.6
+import -display "$DISPLAY" -window root /tmp/keycue_sandbox_shot2.png
+xdotool key Return
+sleep 1.2
+MAP_AFTER_ENTER=$(xwininfo -id "$POPUP_XID" | grep "Map State" || true)
+NEW_COUNT=$(cat "$WORK/newwin.txt")
+echo "after '/' + 'xjc' + Enter: $MAP_AFTER_ENTER, newwin=$NEW_COUNT"
+echo "$MAP_AFTER_ENTER" | grep -q "IsViewable" && { echo "FAIL: popup still open after search Enter"; cat "$WORK/gui.log"; exit 1; }
+[ "$NEW_COUNT" = "1" ] || { echo "FAIL: expected newwin=1 after pinyin search, got $NEW_COUNT"; cat "$WORK/gui.log"; exit 1; }
+echo "PASS: '/' search + pinyin 'xjc' + Enter executed menu command and closed popup"
+
+# 4c. Ctrl+F / Ctrl+B paging keys + h/j/k navigation keys are consumed cleanly, Esc closes popup in Normal mode.
+xdotool windowfocus "$XID"
+xdotool key --clearmodifiers alt+shift+space
+sleep 1.2
+xdotool windowfocus "$POPUP_XID"
+xdotool key --clearmodifiers ctrl+f
+sleep 0.2
+xdotool key --clearmodifiers ctrl+b
+sleep 0.2
+xdotool key --clearmodifiers h
+sleep 0.2
+# 'h' from selection 0 clamps to 0, so Enter executes index 0 (新建窗口, newwin 1 -> 2).
+xdotool key --clearmodifiers Return
+sleep 1.2
+MAP_AFTER_PG=$(xwininfo -id "$POPUP_XID" | grep "Map State" || true)
+NEW_COUNT_PG=$(cat "$WORK/newwin.txt")
+echo "after Ctrl+F Ctrl+B h Enter: $MAP_AFTER_PG, newwin=$NEW_COUNT_PG"
+echo "$MAP_AFTER_PG" | grep -q "IsViewable" && { echo "FAIL: popup still open after paging test"; exit 1; }
+[ "$NEW_COUNT_PG" = "2" ] || { echo "FAIL: expected newwin=2 after Ctrl+B/F + h test, got $NEW_COUNT_PG"; exit 1; }
+echo "PASS: Ctrl+B/Ctrl+F paging and hjkl keys consumed cleanly"
+
+# 4d. Two-stage Esc: in '/' search mode first Esc returns to Normal mode without closing popup, second Esc closes it.
+xdotool windowfocus "$XID"
+xdotool key --clearmodifiers alt+shift+space
+sleep 1.2
+xdotool windowfocus "$POPUP_XID"
+xdotool key --clearmodifiers slash
+sleep 0.3
+xdotool key --clearmodifiers Escape
+sleep 0.5
+MAP_AFTER_ESC1=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "after Esc in search mode: $MAP_AFTER_ESC1"
+echo "$MAP_AFTER_ESC1" | grep -q "IsViewable" || { echo "FAIL: first Esc closed popup instead of leaving search mode"; exit 1; }
+xdotool key --clearmodifiers Escape
+sleep 0.6
+MAP_AFTER_ESC2=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "after second Esc: $MAP_AFTER_ESC2"
+echo "$MAP_AFTER_ESC2" | grep -q "IsViewable" && { echo "FAIL: second Esc did not close popup"; exit 1; }
+echo "PASS: two-stage Esc (exit search mode -> close popup) works"
 
 kill -0 "$APP_PID" && echo "PASS: test Qt app still alive and healthy at end"
 echo "=== STEP 5: Unix socket --toggle client (external script binding path) ==="
@@ -327,30 +369,7 @@ MAP_T1=$(xwininfo -id "$POPUP_XID" | grep "Map State")
 echo "after --toggle 1: $MAP_T1"
 echo "$MAP_T1" | grep -q "IsViewable" || { echo "FAIL: --toggle did not open popup"; exit 1; }
 
-# Bracket page keys must be consumed by grid navigation (not typed into the search box):
-# ] pages down, [ returns to 0, then xjc + Enter must execute 新建窗口 (counter 1 -> 2) and close.
-xdotool windowfocus "$POPUP_XID"
-xdotool key --clearmodifiers bracketright
-sleep 0.2
-xdotool key --clearmodifiers bracketleft
-sleep 0.2
-xdotool type --delay 30 xjc
-sleep 0.5
-xdotool key --clearmodifiers Return
-sleep 1.2
-MAP_AFTER_BRACKET=$(xwininfo -id "$POPUP_XID" | grep "Map State" || true)
-NEW_COUNT2=$(cat "$WORK/newwin.txt")
-echo "after ] [ + xjc + Enter: $MAP_AFTER_BRACKET, newwin=$NEW_COUNT2"
-echo "$MAP_AFTER_BRACKET" | grep -q "IsViewable" && { echo "FAIL: brackets leaked into search query"; exit 1; }
-[ "$NEW_COUNT2" = "2" ] || { echo "FAIL: expected newwin=2 after bracket paging test, got $NEW_COUNT2"; exit 1; }
-echo "PASS: [ ] page navigation consumed cleanly without polluting search input"
-
-# Reopen via --toggle to test second toggle closes.
-xdotool windowfocus "$XID"
-"$KEYCUE_BIN" --toggle
-sleep 0.8
-MAP_T1B=$(xwininfo -id "$POPUP_XID" | grep "Map State")
-echo "$MAP_T1B" | grep -q "IsViewable" || { echo "FAIL: --toggle did not reopen popup"; exit 1; }
+# Toggle close with second --toggle.
 "$KEYCUE_BIN" --toggle
 sleep 0.8
 MAP_T2=$(xwininfo -id "$POPUP_XID" | grep "Map State")

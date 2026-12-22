@@ -148,6 +148,7 @@ pub struct KeyCueApp {
     items: Vec<ShortcutItem>,
     metas: Vec<ItemMeta>,
     query: String,
+    search_mode: bool,
     selected: usize,
     scanning: bool,
     last_scrolled_sel: Option<usize>,
@@ -192,6 +193,7 @@ impl KeyCueApp {
             items: Vec::new(),
             metas: Vec::new(),
             query: String::new(),
+            search_mode: false,
             selected: 0,
             scanning: false,
             last_scrolled_sel: None,
@@ -207,6 +209,7 @@ impl KeyCueApp {
         self.visible = false;
         self.scanning = false;
         self.query.clear();
+        self.search_mode = false;
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     }
 
@@ -221,6 +224,7 @@ impl KeyCueApp {
         self.visible = true;
         self.opened_at = Instant::now();
         self.query.clear();
+        self.search_mode = false;
         self.selected = 0;
         self.last_scrolled_sel = None;
         self.gen = self.gen.wrapping_add(1).max(1);
@@ -313,57 +317,89 @@ impl KeyCueApp {
         }
         let cols = self.config.columns.max(1);
         let len = filtered.len();
-        let mut up = false;
-        let mut down = false;
-        let mut tab_fwd = false;
-        let mut tab_back = false;
-        let mut pg_up = false;
-        let mut pg_dn = false;
+        let mut delta: Option<isize> = None;
         let mut enter = false;
-        let mut esc = false;
 
-        ctx.input_mut(|i| {
-            up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
-            down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
-            tab_fwd = i.consume_key(Modifiers::NONE, Key::Tab);
-            tab_back = i.consume_key(Modifiers::SHIFT, Key::Tab);
-            let pg_key_up = i.consume_key(Modifiers::NONE, Key::PageUp);
-            let br_up = i.consume_key(Modifiers::NONE, Key::OpenBracket)
-                | i.consume_key(Modifiers::SHIFT, Key::OpenBracket);
-            let pg_key_dn = i.consume_key(Modifiers::NONE, Key::PageDown);
-            let br_dn = i.consume_key(Modifiers::NONE, Key::CloseBracket)
-                | i.consume_key(Modifiers::SHIFT, Key::CloseBracket);
-            if br_up {
-                i.events
-                    .retain(|ev| !matches!(ev, egui::Event::Text(t) if t == "[" || t == "{"));
+        if self.search_mode {
+            // Search mode: let normal characters flow into the search field, intercept only
+            // navigation keys (Up/Down, Ctrl+B/F), Enter and Esc (Esc returns to normal mode).
+            let mut exit_search = false;
+            ctx.input_mut(|i| {
+                if i.consume_key(Modifiers::NONE, Key::Escape) {
+                    exit_search = true;
+                    return;
+                }
+                let up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
+                let dn = i.consume_key(Modifiers::NONE, Key::ArrowDown);
+                let p_up = i.consume_key(Modifiers::CTRL, Key::B);
+                let p_dn = i.consume_key(Modifiers::CTRL, Key::F);
+                if up {
+                    delta = Some(-(cols as isize));
+                } else if dn {
+                    delta = Some(cols as isize);
+                } else if p_up {
+                    delta = Some(-page_step(cols));
+                } else if p_dn {
+                    delta = Some(page_step(cols));
+                }
+                enter = i.consume_key(Modifiers::NONE, Key::Enter);
+            });
+            if exit_search {
+                self.search_mode = false;
+                self.query.clear();
+                self.selected = 0;
+                ctx.request_repaint();
+                return None;
             }
-            if br_dn {
-                i.events
-                    .retain(|ev| !matches!(ev, egui::Event::Text(t) if t == "]" || t == "}"));
+        } else {
+            // Normal mode: no text input widget exists, so hjkl and / are pure navigation.
+            let mut close_popup = false;
+            let mut open_search = false;
+            ctx.input_mut(|i| {
+                if i.consume_key(Modifiers::NONE, Key::Escape) {
+                    close_popup = true;
+                    return;
+                }
+                let p_up = i.consume_key(Modifiers::CTRL, Key::B) | i.consume_key(Modifiers::NONE, Key::PageUp);
+                let p_dn = i.consume_key(Modifiers::CTRL, Key::F) | i.consume_key(Modifiers::NONE, Key::PageDown);
+                if p_up {
+                    delta = Some(-page_step(cols));
+                } else if p_dn {
+                    delta = Some(page_step(cols));
+                } else if i.consume_key(Modifiers::NONE, Key::H) | i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                    delta = Some(-1);
+                } else if i.consume_key(Modifiers::NONE, Key::L) | i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                    delta = Some(1);
+                } else if i.consume_key(Modifiers::NONE, Key::K) | i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                    delta = Some(-(cols as isize));
+                } else if i.consume_key(Modifiers::NONE, Key::J) | i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                    delta = Some(cols as isize);
+                } else if i.consume_key(Modifiers::SHIFT, Key::Tab) {
+                    delta = Some(-1);
+                } else if i.consume_key(Modifiers::NONE, Key::Tab) {
+                    delta = Some(1);
+                }
+                if i.consume_key(Modifiers::NONE, Key::Slash) {
+                    open_search = true;
+                }
+                enter = i.consume_key(Modifiers::NONE, Key::Enter);
+            });
+            if close_popup {
+                self.hide_popup(ctx);
+                return None;
             }
-            pg_up = pg_key_up || br_up;
-            pg_dn = pg_key_dn || br_dn;
-            enter = i.consume_key(Modifiers::NONE, Key::Enter);
-            esc = i.consume_key(Modifiers::NONE, Key::Escape);
-        });
-
-        if esc {
-            self.hide_popup(ctx);
-            return None;
+            if open_search {
+                self.search_mode = true;
+                self.query.clear();
+                self.selected = 0;
+                ctx.request_repaint();
+                return None;
+            }
         }
-        if len > 0 {
-            if up {
-                self.selected = move_index(self.selected, len, -(cols as isize));
-            } else if down {
-                self.selected = move_index(self.selected, len, cols as isize);
-            } else if tab_fwd {
-                self.selected = move_index(self.selected, len, 1);
-            } else if tab_back {
-                self.selected = move_index(self.selected, len, -1);
-            } else if pg_up {
-                self.selected = move_index(self.selected, len, -page_step(cols));
-            } else if pg_dn {
-                self.selected = move_index(self.selected, len, page_step(cols));
+
+        if let Some(d) = delta {
+            if len > 0 {
+                self.selected = move_index(self.selected, len, d);
             }
         }
 
@@ -492,15 +528,6 @@ mod tests {
     }
 }
 
-fn paint_magnifier(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
-    let p = ui.painter();
-    let c = r.center() + egui::vec2(-1.2, -1.2);
-    let stroke = Stroke::new(1.5, theme::TEXT_MUTED);
-    p.circle_stroke(c, 4.4, stroke);
-    p.line_segment([c + egui::vec2(3.2, 3.2), c + egui::vec2(6.2, 6.2)], stroke);
-}
-
 impl eframe::App for KeyCueApp {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if self.own_xid.is_none() {
@@ -620,56 +647,54 @@ impl eframe::App for KeyCueApp {
                                 ).truncate());
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let state_txt = if self.scanning {
-                                    "正在读取菜单…".to_string()
+                                if self.search_mode {
+                                    ui.label(RichText::new("搜索中 · Esc 返回").font(theme::font_regular(11.0)).color(theme::ACCENT));
                                 } else {
-                                    format!("共 {} 项", self.items.len())
-                                };
-                                ui.label(RichText::new(state_txt).font(theme::font_regular(11.0)).color(theme::TEXT_MUTED));
+                                    let state_txt = if self.scanning {
+                                        "正在读取菜单…".to_string()
+                                    } else {
+                                        format!("按 / 搜索  ·  共 {} 项", self.items.len())
+                                    };
+                                    ui.label(RichText::new(state_txt).font(theme::font_regular(11.0)).color(theme::TEXT_MUTED));
+                                }
                             });
                         });
 
-                        ui.add_space(8.0);
-
-                        // Search field inside a custom rounded frame with magnifier icon.
-                        let search_id = egui::Id::unique("keycue_search_box");
                         let mut query_changed = false;
-                        let has_focus = ctx.memory(|m| m.has_focus(search_id));
-                        egui::Frame::default()
-                            .fill(theme::BG_SEARCH)
-                            .stroke(Stroke::new(
-                                1.0,
-                                if has_focus { theme::ACCENT_SOFT } else { theme::BORDER_SEARCH },
-                            ))
-                            .corner_radius(egui::CornerRadius::same(10))
-                            .inner_margin(egui::Margin::symmetric(11, 7))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    paint_magnifier(ui);
-                                    let r = ui.add(
-                                        TextEdit::singleline(&mut self.query)
-                                            .id(search_id)
-                                            .hint_text("搜索功能、拼音首字母或快捷键（如 xjc / Ctrl+N）")
-                                            .desired_width(f32::INFINITY)
-                                            .font(theme::font_regular(13.0))
-                                            .text_color(theme::TEXT_PRIMARY)
-                                            .frame(
-                                                egui::Frame::default()
-                                                    .fill(Color32::TRANSPARENT)
-                                                    .stroke(Stroke::NONE)
-                                                    .inner_margin(egui::Margin::ZERO),
-                                            )
-                                            .margin(egui::Margin::ZERO),
-                                    );
-                                    if r.changed() {
-                                        query_changed = true;
-                                    }
-                                    if self.opened_at.elapsed() < Duration::from_millis(300) {
+                        if self.search_mode {
+                            ui.add_space(8.0);
+                            let search_id = egui::Id::unique("keycue_search_box");
+                            egui::Frame::default()
+                                .fill(theme::BG_SEARCH)
+                                .stroke(Stroke::new(1.0, theme::ACCENT_SOFT))
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(egui::Margin::symmetric(11, 6))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.label(RichText::new("/").font(theme::font_bold(14.0)).color(theme::ACCENT));
+                                        let r = ui.add(
+                                            TextEdit::singleline(&mut self.query)
+                                                .id(search_id)
+                                                .hint_text("输入关键词、拼音首字母或快捷键…")
+                                                .desired_width(f32::INFINITY)
+                                                .font(theme::font_regular(13.0))
+                                                .text_color(theme::TEXT_PRIMARY)
+                                                .frame(
+                                                    egui::Frame::default()
+                                                        .fill(Color32::TRANSPARENT)
+                                                        .stroke(Stroke::NONE)
+                                                        .inner_margin(egui::Margin::ZERO),
+                                                )
+                                                .margin(egui::Margin::ZERO),
+                                        );
+                                        if r.changed() {
+                                            query_changed = true;
+                                        }
                                         r.request_focus();
-                                    }
+                                    });
                                 });
-                            });
+                        }
 
                         let cur_filtered = filter_items(&self.items, &self.metas, &self.query, show_unbound);
                         let (order_now, groups_now) = theme::visual_order(&self.items, &cur_filtered);
@@ -677,7 +702,7 @@ impl eframe::App for KeyCueApp {
                             self.selected = 0;
                         }
 
-                        ui.add_space(6.0);
+                        ui.add_space(if self.search_mode { 6.0 } else { 8.0 });
                         let cols = self.config.columns.max(1);
                         let content_w = ui.available_width();
                         let gap_x = 8.0;
@@ -858,8 +883,13 @@ impl eframe::App for KeyCueApp {
                                     .color(theme::TEXT_MUTED),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let hint = if self.search_mode {
+                                    "↑↓ 选择    Enter 执行    Esc 返回"
+                                } else {
+                                    "hjkl 移动    Ctrl+B/F 翻页    / 搜索    Enter 执行    Esc 关闭"
+                                };
                                 ui.label(
-                                    RichText::new("↑↓ 选择   [ ] 翻页   Enter 执行   Esc 关闭")
+                                    RichText::new(hint)
                                         .font(theme::font_regular(11.0))
                                         .color(theme::TEXT_SECONDARY),
                                 );
