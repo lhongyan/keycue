@@ -261,18 +261,28 @@ pub fn grab_key_with_locks(
         NUMLOCK_MASK,
         lock | NUMLOCK_MASK,
     ];
+    let mut cookies = Vec::new();
     for extra in extra_masks {
-        conn.grab_key(
-            false,
-            root,
-            ModMask::from(mods | extra),
-            keycode,
-            GrabMode::ASYNC,
-            GrabMode::ASYNC,
-        )
-        .map_err(|e| e.to_string())?;
+        let cookie = conn
+            .grab_key(
+                false,
+                root,
+                ModMask::from(mods | extra),
+                keycode,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+            )
+            .map_err(|e| e.to_string())?;
+        cookies.push(cookie);
     }
     conn.flush().map_err(|e| e.to_string())?;
+    for cookie in cookies {
+        if let Err(e) = cookie.check() {
+            return Err(format!(
+                "XGrabKey failed (hotkey probably already grabbed by another X11 client): {e}"
+            ));
+        }
+    }
     Ok(())
 }
 

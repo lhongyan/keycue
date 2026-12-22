@@ -4,6 +4,8 @@
 set -euo pipefail
 
 if [ "${KEYCUE_SANDBOX_INNER:-}" != "1" ]; then
+    REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    (cd "$REPO_DIR" && cargo build -q)
     # Re-exec under a fresh private session bus.
     exec dbus-run-session -- env KEYCUE_SANDBOX_INNER=1 bash "$0"
 fi
@@ -264,7 +266,9 @@ xdotool windowfocus "$XID"
 xdotool key --clearmodifiers alt+shift+space
 sleep 2.0
 
-POPUP_XID=$(xdotool search --pid "$GUI_PID" | tail -1)
+if ! kill -0 "$GUI_PID" 2>/dev/null; then echo "GUI daemon exited early! gui.log:"; cat "$WORK/gui.log"; exit 1; fi
+POPUP_XID=$(xdotool search --pid "$GUI_PID" | tail -1 || true)
+if [ -z "$POPUP_XID" ]; then echo "No window found for GUI pid $GUI_PID; gui.log:"; cat "$WORK/gui.log"; exit 1; fi
 echo "popup XID=$POPUP_XID"
 MAP_STATE=$(xwininfo -id "$POPUP_XID" | grep "Map State")
 echo "after hotkey: $MAP_STATE"
@@ -309,6 +313,20 @@ echo "after Esc: $MAP_AFTER_ESC"
 echo "$MAP_AFTER_ESC" | grep -q "IsViewable" && { echo "FAIL: Esc did not close popup"; exit 1; }
 
 kill -0 "$APP_PID" && echo "PASS: test Qt app still alive and healthy at end"
+echo "=== STEP 5: Unix socket --toggle client (external script binding path) ==="
+xdotool windowfocus "$XID"
+"$KEYCUE_BIN" --toggle
+sleep 0.8
+MAP_T1=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "after --toggle 1: $MAP_T1"
+echo "$MAP_T1" | grep -q "IsViewable" || { echo "FAIL: --toggle did not open popup"; exit 1; }
+"$KEYCUE_BIN" --toggle
+sleep 0.8
+MAP_T2=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "after --toggle 2: $MAP_T2"
+echo "$MAP_T2" | grep -q "IsViewable" && { echo "FAIL: second --toggle did not close popup"; exit 1; }
+echo "PASS: keycue --toggle opened and closed popup via socket IPC"
+
 echo "=== ALL SANDBOX E2E TESTS PASSED ==="
 cp "$WORK/gui.log" /tmp/keycue_sandbox_gui.log 2>/dev/null || true
 exit 0

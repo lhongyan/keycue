@@ -24,6 +24,11 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn hotkey_enabled(&self) -> bool {
+        let h = self.hotkey.trim();
+        !h.is_empty() && !h.eq_ignore_ascii_case("none")
+    }
+
     pub fn config_path() -> PathBuf {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         PathBuf::from(home).join(".config/keycue/config.toml")
@@ -53,6 +58,16 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::Config;
+
+    #[test]
+    fn hotkey_none_or_empty_disables_grab() {
+        let mut cfg = Config::default();
+        assert!(cfg.hotkey_enabled());
+        for v in ["", "  ", "None", "none", "NONE"] {
+            cfg.hotkey = v.to_string();
+            assert!(!cfg.hotkey_enabled(), "expected disabled for '{v}'");
+        }
+    }
 
     #[test]
     fn default_config_roundtrips_toml() {

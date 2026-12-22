@@ -25,6 +25,7 @@ cargo build --release
 
 运行后在后台常驻，无边框弹窗初始隐藏。默认全局热键为 `Alt+Shift+Space`（再按一次关闭）。命令行参数：
 
+- `--toggle`：通过 Unix socket 通知已运行的常驻实例切换弹窗（开/关）；若实例未运行会自动拉起一个后台实例并发送开关请求。手动重复执行不带参数的 `keycue` 也会检测到已有实例并把本次开关请求转发给它（单实例，避免重复抓取热键）。
 - `--window-id <XID>`：直接读取指定 X11 窗口对应应用的快捷键并打印（诊断用，不弹窗、不抓热键）。
 - `--print-active`：读取当前活动窗口对应应用的快捷键并打印。
 - `--exec-title <关键词>`：找到匹配的启用菜单项并执行（测试 `DoAction` 链路用，慎用）。
@@ -44,8 +45,25 @@ window_height = 700.0
 show_unbound_items = false
 ```
 
-- `hotkey`：支持 `Ctrl`/`Shift`/`Alt`/`Super` 与字母、数字、F1-F24、Space、Tab 等组合。
+- `hotkey`：支持 `Ctrl`/`Shift`/`Alt`/`Super` 与字母、数字、F1-F24、Space、Tab 等组合；设为 `"None"` 或空字符串时关闭程序自身的 X11 热键抓取（完全交给外部快捷键守护进程调用 `keycue --toggle`）。
 - `show_unbound_items`：为 `false` 时默认只显示有快捷键的条目；在搜索框输入任意搜索词时，无快捷键但可 `DoAction` 执行的菜单项也会出现在搜索结果中。
+
+### 交给外部快捷键工具（如 keyd / KDE 全局快捷键）绑定
+
+适合与输入法层、自定义修饰键层共用修饰键（避免 X11 修饰键映射层吞掉组合键）的场景。以 `keyd` 绑定 `Alt+Enter` 为例：
+
+1. `~/.config/keycue/config.toml` 中设 `hotkey = "None"`，然后启动一次 `keycue` 常驻后台。
+2. 写一个桥接脚本（如 `~/.local/bin/keycue-bridge.sh`，权限 `755`）：由于 `keyd` 的 `command()` 以 root 身份执行，脚本需降权回桌面用户并带上会话环境再调用 `keycue --toggle`（注意确认使用正确的 `DISPLAY`、用户 UID 对应的 `/run/user/<UID>/bus`）：
+
+   ```bash
+   #!/bin/bash
+   exec runuser -u <你的用户名> -- env \
+       HOME=/home/<你的用户名> DISPLAY=:0 \
+       DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<UID>/bus \
+       /home/<你的用户名>/.local/bin/keycue --toggle
+   ```
+
+3. `/etc/keyd/default.conf` 的 `[alt]` 段中配置 `enter = command(/path/to/keycue-bridge.sh)`，然后执行 `sudo keyd reload`。修改后按 **左 Alt+Enter** 即可开关弹窗。
 
 自定义快捷键包：在 `~/.config/keycue/packs/*.json` 放 JSON 文件（格式与 `assets/packs/*.json` 一致），可即时生效：
 
@@ -87,10 +105,12 @@ bash scripts/sandbox-test.sh
 2. `DoAction` 直接执行菜单命令（计数器验证）。
 3. 快捷键包通过模拟按键执行（组合键计数验证）。
 4. 完整 GUI 常驻进程：真实 `XGrabKey` 全局热键弹出/聚焦弹窗 → 拼音 `xjc` 输入过滤 → `Enter` 执行并关闭 → 热键重开 → `Esc` 关闭，且测试应用全程无崩溃。
+5. Unix socket `--toggle` 外部触发：打开弹窗、再次触发关闭弹窗。
 
 ## 架构与模块
 
-- `src/x11.rs`：`x11rb` 全局热键抓取（含 NumLock/CapsLock 掩码）、活动窗口属性读取、EWMH 激活弹窗。
+- `src/ipc.rs`：按会话总线地址哈希隔离的 Unix socket（`/tmp/keycue-<uid>-<hash>.sock`，权限 `0600`），处理 `--toggle` 客户端与单实例转发。
+- `src/x11.rs`：`x11rb` 全局热键抓取（含 NumLock/CapsLock 掩码，检测 `BadAccess` 冲突报错）、活动窗口属性读取、EWMH 激活弹窗。
 - `src/atspi.rs`：`zbus` 直连 AT-SPI2 接口扫描菜单栏树与 `DoAction`。Qt 的 `GetRoleName` 返回空格分隔角色名（如 `"menu bar"`），`GetState` 返回 32 位位掩码字数组，代码内已做对应归一化与位测试。
 - `src/packs.rs`：内置 JSON 包、用户目录包、VS Code `keybindings.json`（含 JSONC 注释/尾逗号清洗）合并。
 - `src/search.rs`：`fuzzy-matcher` + `pinyin` 全拼/首字母索引与排序。

@@ -25,6 +25,23 @@ pub enum WorkMsg {
     Execute { item: ShortcutItem, ctx: WindowContext },
 }
 
+async fn connect_atspi_with_timeout() -> Option<AtspiClient> {
+    match tokio::time::timeout(Duration::from_secs(4), AtspiClient::connect()).await {
+        Ok(Ok(c)) => {
+            eprintln!("AT-SPI connected OK");
+            Some(c)
+        }
+        Ok(Err(e)) => {
+            eprintln!("AT-SPI connect failed: {e}");
+            None
+        }
+        Err(_) => {
+            eprintln!("AT-SPI connect timeout");
+            None
+        }
+    }
+}
+
 pub fn run_worker(work_rx: mpsc::Receiver<WorkMsg>, ui_tx: mpsc::Sender<UiMsg>, egui_ctx: egui::Context) {
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -37,19 +54,7 @@ pub fn run_worker(work_rx: mpsc::Receiver<WorkMsg>, ui_tx: mpsc::Sender<UiMsg>, 
             return;
         }
     };
-    let atspi: Option<AtspiClient> = rt.block_on(async {
-        match tokio::time::timeout(Duration::from_secs(5), AtspiClient::connect()).await {
-            Ok(Ok(c)) => Some(c),
-            Ok(Err(e)) => {
-                eprintln!("AT-SPI connect failed: {e}");
-                None
-            }
-            Err(_) => {
-                eprintln!("AT-SPI connect timeout");
-                None
-            }
-        }
-    });
+    let mut atspi: Option<AtspiClient> = rt.block_on(connect_atspi_with_timeout());
 
     let builtin_packs = packs::load_builtin_packs();
     let mut all_packs = builtin_packs.clone();
@@ -58,6 +63,9 @@ pub fn run_worker(work_rx: mpsc::Receiver<WorkMsg>, ui_tx: mpsc::Sender<UiMsg>, 
     while let Ok(msg) = work_rx.recv() {
         match msg {
             WorkMsg::Scan { gen, ctx: wctx } => {
+                if atspi.is_none() {
+                    atspi = rt.block_on(connect_atspi_with_timeout());
+                }
                 let pack_items = packs::collect_pack_items(&all_packs, &wctx);
                 let atspi_items = match &atspi {
                     Some(client) => rt.block_on(client.fetch_menu_items(&wctx)),
@@ -77,6 +85,9 @@ pub fn run_worker(work_rx: mpsc::Receiver<WorkMsg>, ui_tx: mpsc::Sender<UiMsg>, 
 }
 
 pub fn run_hotkey_thread(config: Config, ui_tx: mpsc::Sender<UiMsg>, egui_ctx: egui::Context, self_pid: u32) {
+    if !config.hotkey_enabled() {
+        return;
+    }
     loop {
         if let Err(e) = hotkey_loop_once(&config, &ui_tx, &egui_ctx, self_pid) {
             eprintln!("hotkey loop error: {e}, restarting in 2s");
@@ -251,6 +262,19 @@ impl KeyCueApp {
         }
     }
 
+    fn resolve_active_target(&self) -> Option<WindowContext> {
+        let conn = self.x11_conn.as_ref()?;
+        let wid = x11::get_active_window(conn, self.x11_root)?;
+        if Some(wid) == self.own_xid {
+            return None;
+        }
+        let wctx = x11::get_window_context(conn, self.x11_root, wid)?;
+        if wctx.pid == std::process::id() {
+            return None;
+        }
+        Some(wctx)
+    }
+
     fn center_pos(&self) -> egui::Pos2 {
         let mut sw = 1920.0f32;
         let mut sh = 1080.0f32;
@@ -274,7 +298,8 @@ impl KeyCueApp {
                     if self.visible {
                         self.hide_popup(ctx);
                     } else {
-                        self.open_popup(ctx, target, ts);
+                        let resolved = target.or_else(|| self.resolve_active_target());
+                        self.open_popup(ctx, resolved, ts);
                     }
                 }
                 UiMsg::Results { gen, items } => {

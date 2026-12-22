@@ -2,6 +2,7 @@ use eframe::egui;
 use keycue::atspi::AtspiClient;
 use keycue::config::Config;
 use keycue::exec;
+use keycue::ipc;
 use keycue::packs::{self, merge_items};
 use keycue::ui::{run_hotkey_thread, run_worker, KeyCueApp, UiMsg, WorkMsg};
 use keycue::x11;
@@ -153,7 +154,22 @@ fn main() {
         .init();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--toggle") {
+        match ipc::run_toggle_client(true) {
+            Ok(()) => return,
+            Err(e) => {
+                eprintln!("keycue --toggle failed: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     if run_cli_scan(&args) {
+        return;
+    }
+
+    if ipc::try_send_toggle().is_ok() {
+        println!("keycue is already running; sent toggle to existing instance");
         return;
     }
 
@@ -189,13 +205,16 @@ fn main() {
                 .spawn(move || run_worker(work_rx, worker_ui_tx, worker_ctx))
                 .expect("spawn worker thread");
 
-            let hk_tx = ui_tx.clone();
-            let hk_ctx = cc.egui_ctx.clone();
-            let hk_cfg = config.clone();
-            std::thread::Builder::new()
-                .name("keycue-hotkey".into())
-                .spawn(move || run_hotkey_thread(hk_cfg, hk_tx, hk_ctx, self_pid))
-                .expect("spawn hotkey thread");
+            if config.hotkey_enabled() {
+                let hk_tx = ui_tx.clone();
+                let hk_ctx = cc.egui_ctx.clone();
+                let hk_cfg = config.clone();
+                std::thread::Builder::new()
+                    .name("keycue-hotkey".into())
+                    .spawn(move || run_hotkey_thread(hk_cfg, hk_tx, hk_ctx, self_pid))
+                    .expect("spawn hotkey thread");
+            }
+            ipc::start_server(ui_tx.clone(), cc.egui_ctx.clone());
 
             Ok(Box::new(KeyCueApp::new(cc, config, ui_rx, work_tx)))
         }),

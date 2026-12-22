@@ -1,6 +1,7 @@
 pub mod atspi;
 pub mod config;
 pub mod exec;
+pub mod ipc;
 pub mod keys;
 pub mod model;
 pub mod packs;
