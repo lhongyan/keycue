@@ -156,6 +156,8 @@ pub struct KeyCueApp {
 impl KeyCueApp {
     pub fn new(cc: &eframe::CreationContext<'_>, config: Config, ui_rx: mpsc::Receiver<UiMsg>, work_tx: mpsc::Sender<WorkMsg>) -> Self {
         theme::load_fonts(&cc.egui_ctx);
+        // Match Qt/KDE 1:1 physical pixel sizing instead of winit's physical-DPI-derived scale.
+        cc.egui_ctx.set_pixels_per_point(1.0);
         // Solid cursor avoids waking up the GPU/compositor twice a second while overlay is idle.
         cc.egui_ctx.global_style_mut(|style| {
             style.visuals.text_cursor.blink = false;
@@ -235,6 +237,7 @@ impl KeyCueApp {
             ctx: target_ctx,
         });
 
+        ctx.set_pixels_per_point(1.0);
         let (pos, size) = self.logical_geometry(ctx);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
@@ -371,32 +374,32 @@ impl KeyCueApp {
 }
 
 fn measure_keycaps(ui: &egui::Ui, shortcut: &str) -> f32 {
-    let font = theme::font_key(9.0);
-    let h = 17.0;
+    let font = theme::font_key(11.0);
+    let h = 20.0;
     let p = ui.painter().clone();
     let mut total_w = 0.0;
     for (ci, keys) in theme::split_keycaps(shortcut).iter().enumerate() {
         if ci > 0 {
-            total_w += 9.0;
+            total_w += 11.0;
         }
         for (ki, k) in keys.iter().enumerate() {
             if ki > 0 {
-                total_w += 2.5;
+                total_w += 3.5;
             }
             let label = theme::key_label(k);
             let tw = p
                 .layout_no_wrap(label.to_string(), font.clone(), theme::KEY_TEXT)
                 .size()
                 .x;
-            total_w += (tw + 9.0).max(h * 0.95);
+            total_w += (tw + 12.0).max(h * 0.95);
         }
     }
     total_w
 }
 
 fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &str, is_sel: bool) -> f32 {
-    let font = theme::font_key(9.0);
-    let h = 17.0;
+    let font = theme::font_key(11.0);
+    let h = 20.0;
     let chords = theme::split_keycaps(shortcut);
     if chords.is_empty() {
         return 0.0;
@@ -408,7 +411,7 @@ fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &st
             .layout_no_wrap(label.to_string(), font.clone(), theme::KEY_TEXT)
             .size()
             .x;
-        (tw + 9.0).max(h * 0.95)
+        (tw + 12.0).max(h * 0.95)
     };
 
     let total_w = measure_keycaps(ui, shortcut);
@@ -417,32 +420,32 @@ fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &st
     let top = center_y - h / 2.0;
     for (ci, keys) in chords.iter().enumerate() {
         if ci > 0 {
-            let sep = p.layout_no_wrap("›".to_string(), theme::font_regular(9.0), theme::TEXT_MUTED);
+            let sep = p.layout_no_wrap("›".to_string(), theme::font_regular(11.0), theme::TEXT_MUTED);
             p.galley(
-                egui::pos2(x + (9.0 - sep.size().x) / 2.0, top + (h - sep.size().y) / 2.0 - 0.5),
+                egui::pos2(x + (11.0 - sep.size().x) / 2.0, top + (h - sep.size().y) / 2.0 - 0.5),
                 sep,
                 theme::TEXT_MUTED,
             );
-            x += 9.0;
+            x += 11.0;
         }
         for (ki, k) in keys.iter().enumerate() {
             if ki > 0 {
-                x += 2.5;
+                x += 3.5;
             }
             let label = theme::key_label(k);
             let w = key_w(label);
             let galley = p.layout_no_wrap(label.to_string(), font.clone(), theme::KEY_TEXT);
             let r = Rect::from_min_size(egui::pos2(x, top), egui::vec2(w, h));
             p.rect(
-                r.translate(egui::vec2(0.0, 1.5)),
-                egui::CornerRadius::same(4),
+                r.translate(egui::vec2(0.0, 1.8)),
+                egui::CornerRadius::same(5),
                 theme::KEY_EDGE,
                 Stroke::NONE,
                 StrokeKind::Inside,
             );
             p.rect(
                 r,
-                egui::CornerRadius::same(4),
+                egui::CornerRadius::same(5),
                 theme::KEY_BG,
                 Stroke::new(1.0, if is_sel { Color32::from_rgb(96, 88, 90) } else { theme::KEY_BORDER }),
                 StrokeKind::Inside,
@@ -462,12 +465,12 @@ fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &st
 }
 
 fn paint_magnifier(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(egui::vec2(15.0, 16.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
     let p = ui.painter();
-    let c = r.center() + egui::vec2(-1.0, -1.0);
-    let stroke = Stroke::new(1.3, theme::TEXT_MUTED);
-    p.circle_stroke(c, 3.6, stroke);
-    p.line_segment([c + egui::vec2(2.6, 2.6), c + egui::vec2(5.0, 5.0)], stroke);
+    let c = r.center() + egui::vec2(-1.2, -1.2);
+    let stroke = Stroke::new(1.5, theme::TEXT_MUTED);
+    p.circle_stroke(c, 4.4, stroke);
+    p.line_segment([c + egui::vec2(3.2, 3.2), c + egui::vec2(6.2, 6.2)], stroke);
 }
 
 impl eframe::App for KeyCueApp {
@@ -546,7 +549,7 @@ impl eframe::App for KeyCueApp {
         let ctx = ui.ctx().clone();
         let show_unbound = self.config.show_unbound_items;
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(Color32::TRANSPARENT).inner_margin(egui::Margin::same(16)))
+            .frame(egui::Frame::default().fill(Color32::TRANSPARENT).inner_margin(egui::Margin::same(18)))
             .show(ui, |ui| {
                 let avail_w = ui.available_width();
                 let avail_h = ui.available_height();
@@ -560,9 +563,9 @@ impl eframe::App for KeyCueApp {
                         spread: 3,
                         color: Color32::from_rgba_unmultiplied(0, 0, 0, 115),
                     })
-                    .inner_margin(egui::Margin::symmetric(15, 11))
+                    .inner_margin(egui::Margin::symmetric(18, 13))
                     .show(ui, |ui| {
-                        ui.set_min_size(egui::vec2(avail_w - 30.0, avail_h - 22.0));
+                        ui.set_min_size(egui::vec2(avail_w - 36.0, avail_h - 26.0));
 
                         // Header row: app name + window title on the left, status on the right.
                         ui.horizontal(|ui| {
@@ -581,11 +584,11 @@ impl eframe::App for KeyCueApp {
                                 })
                                 .unwrap_or_else(|| ("当前应用".to_string(), String::new()));
 
-                            ui.label(RichText::new(app_label).font(theme::font_bold(12.0)).color(theme::TEXT_PRIMARY));
+                            ui.label(RichText::new(app_label).font(theme::font_bold(15.0)).color(theme::TEXT_PRIMARY));
                             if !win_title.is_empty() {
-                                ui.add_space(4.0);
+                                ui.add_space(6.0);
                                 ui.add(egui::Label::new(
-                                    RichText::new(win_title).font(theme::font_regular(9.5)).color(theme::TEXT_MUTED),
+                                    RichText::new(win_title).font(theme::font_regular(11.5)).color(theme::TEXT_MUTED),
                                 ).truncate());
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -594,11 +597,11 @@ impl eframe::App for KeyCueApp {
                                 } else {
                                     format!("共 {} 项", self.items.len())
                                 };
-                                ui.label(RichText::new(state_txt).font(theme::font_regular(9.0)).color(theme::TEXT_MUTED));
+                                ui.label(RichText::new(state_txt).font(theme::font_regular(11.0)).color(theme::TEXT_MUTED));
                             });
                         });
 
-                        ui.add_space(7.0);
+                        ui.add_space(8.0);
 
                         // Search field inside a custom rounded frame with magnifier icon.
                         let search_id = egui::Id::unique("keycue_search_box");
@@ -611,17 +614,17 @@ impl eframe::App for KeyCueApp {
                                 if has_focus { theme::ACCENT_SOFT } else { theme::BORDER_SEARCH },
                             ))
                             .corner_radius(egui::CornerRadius::same(10))
-                            .inner_margin(egui::Margin::symmetric(10, 5))
+                            .inner_margin(egui::Margin::symmetric(11, 7))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    ui.spacing_mut().item_spacing.x = 6.0;
                                     paint_magnifier(ui);
                                     let r = ui.add(
                                         TextEdit::singleline(&mut self.query)
                                             .id(search_id)
                                             .hint_text("搜索功能、拼音首字母或快捷键（如 xjc / Ctrl+N）")
                                             .desired_width(f32::INFINITY)
-                                            .font(theme::font_regular(10.5))
+                                            .font(theme::font_regular(13.0))
                                             .text_color(theme::TEXT_PRIMARY)
                                             .frame(
                                                 egui::Frame::default()
@@ -646,19 +649,19 @@ impl eframe::App for KeyCueApp {
                             self.selected = 0;
                         }
 
-                        ui.add_space(5.0);
+                        ui.add_space(6.0);
                         let cols = self.config.columns.max(1);
                         let content_w = ui.available_width();
-                        let gap_x = 6.0;
-                        let gap_y = 2.0;
-                        let row_h = 26.0;
+                        let gap_x = 8.0;
+                        let gap_y = 3.0;
+                        let row_h = 30.0;
                         let cell_w = ((content_w - (cols as f32 - 1.0) * gap_x) / cols as f32).max(120.0);
                         let mut clicked_exec: Option<(ShortcutItem, WindowContext)> = None;
 
                         egui::ScrollArea::vertical()
                             .id_salt("keycue_scroll")
                             .auto_shrink([false, false])
-                            .max_height((ui.available_height() - 30.0).max(80.0))
+                            .max_height((ui.available_height() - 38.0).max(80.0))
                             .show(ui, |ui| {
                                 ui.set_width(content_w);
                                 if cur_filtered.is_empty() {
@@ -666,13 +669,13 @@ impl eframe::App for KeyCueApp {
                                     ui.vertical_centered(|ui| {
                                         ui.label(
                                             RichText::new("没有匹配的快捷键")
-                                                .font(theme::font_bold(12.0))
+                                                .font(theme::font_bold(13.0))
                                                 .color(theme::TEXT_SECONDARY),
                                         );
-                                        ui.add_space(4.0);
+                                        ui.add_space(5.0);
                                         ui.label(
                                             RichText::new("换个关键词试试，支持拼音首字母（如 xjc）或快捷键组合")
-                                                .font(theme::font_regular(10.5))
+                                                .font(theme::font_regular(11.5))
                                                 .color(theme::TEXT_MUTED),
                                         );
                                     });
@@ -680,10 +683,10 @@ impl eframe::App for KeyCueApp {
                                 }
 
                                 for (gi, (g_name, positions)) in groups_now.iter().enumerate() {
-                                    ui.add_space(if gi == 0 { 0.0 } else { 8.0 });
+                                    ui.add_space(if gi == 0 { 0.0 } else { 10.0 });
                                     ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                        let (bar_r, _) = ui.allocate_exact_size(egui::vec2(2.5, 10.0), Sense::hover());
+                                        ui.spacing_mut().item_spacing.x = 7.0;
+                                        let (bar_r, _) = ui.allocate_exact_size(egui::vec2(3.0, 12.0), Sense::hover());
                                         ui.painter().rect(
                                             bar_r,
                                             egui::CornerRadius::same(2),
@@ -693,12 +696,12 @@ impl eframe::App for KeyCueApp {
                                         );
                                         ui.label(
                                             RichText::new(g_name)
-                                                .font(theme::font_bold(9.5))
+                                                .font(theme::font_bold(11.5))
                                                 .color(theme::TEXT_SECONDARY),
                                         );
                                         ui.label(
                                             RichText::new(format!("{}", positions.len()))
-                                                .font(theme::font_regular(9.0))
+                                                .font(theme::font_regular(10.5))
                                                 .color(theme::TEXT_MUTED),
                                         );
                                     });
@@ -760,11 +763,11 @@ impl eframe::App for KeyCueApp {
                                                         is_sel,
                                                     );
                                                 }
-                                                let left_pad = if is_sel { 10.0 } else { 9.0 };
+                                                let left_pad = if is_sel { 11.0 } else { 10.0 };
                                                 let title_max_w =
-                                                    (cell_w - left_pad - 9.0 - if keycaps_w > 0.0 { keycaps_w + 7.0 } else { 0.0 })
+                                                    (cell_w - left_pad - 10.0 - if keycaps_w > 0.0 { keycaps_w + 10.0 } else { 0.0 })
                                                         .max(20.0);
-                                                let font = theme::font_regular(10.0);
+                                                let font = theme::font_regular(12.5);
                                                 let title_color = if !item.enabled {
                                                     theme::TEXT_DISABLED
                                                 } else if is_sel {
@@ -812,24 +815,24 @@ impl eframe::App for KeyCueApp {
                             self.request_execute(item, wctx);
                         }
 
-                        ui.add_space(5.0);
+                        ui.add_space(6.0);
                         let line_y = ui.cursor().top();
                         ui.painter().line_segment(
                             [egui::pos2(ui.cursor().left(), line_y), egui::pos2(ui.cursor().right(), line_y)],
                             Stroke::new(1.0, theme::BORDER_PANEL),
                         );
-                        ui.add_space(5.0);
+                        ui.add_space(6.0);
 
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(format!("{} / {} 个快捷键", cur_filtered.len(), self.items.len()))
-                                    .font(theme::font_regular(9.0))
+                                    .font(theme::font_regular(11.0))
                                     .color(theme::TEXT_MUTED),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
                                     RichText::new("↑↓ 选择    Tab 切换    Enter 执行    Esc 关闭")
-                                        .font(theme::font_regular(9.0))
+                                        .font(theme::font_regular(11.0))
                                         .color(theme::TEXT_SECONDARY),
                                 );
                             });
