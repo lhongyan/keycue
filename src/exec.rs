@@ -1,21 +1,52 @@
 use crate::atspi::AtspiClient;
 use crate::keys::to_xdotool_chords;
 use crate::model::{ExecAction, ShortcutItem, WindowContext};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-pub fn build_xdotool_args(wid: u64, chords: &[Vec<String>]) -> Vec<Vec<String>> {
+pub fn build_xdotool_args(wid: u64, chords: &[String]) -> Vec<Vec<String>> {
     let mut out = vec![vec![
         "windowactivate".to_string(),
-        "--sync".to_string(),
         wid.to_string(),
     ]];
     for chord in chords {
-        let mut args = vec!["key".to_string(), "--clearmodifiers".to_string()];
-        args.extend(chord.iter().cloned());
-        out.push(args);
+        out.push(vec![
+            "key".to_string(),
+            "--clearmodifiers".to_string(),
+            chord.clone(),
+        ]);
     }
     out
+}
+
+fn run_cmd_timeout(program: &str, args: &[String], limit: Duration) -> Result<(), String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("failed to spawn {program}: {e}"))?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Ok(());
+                }
+                return Err(format!("{program} {:?} exited with {status}", args));
+            }
+            Ok(None) => {
+                if start.elapsed() > limit {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{program} timed out after {}ms", limit.as_millis()));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
 }
 
 pub fn run_xdotool(wid: u64, key: &str) -> Result<(), String> {
@@ -23,20 +54,26 @@ pub fn run_xdotool(wid: u64, key: &str) -> Result<(), String> {
     if chords.is_empty() {
         return Err("empty shortcut chords".into());
     }
-    let args_list = build_xdotool_args(wid, &chords);
-    for (idx, args) in args_list.iter().enumerate() {
-        let status = Command::new("xdotool")
-            .args(args)
-            .status()
-            .map_err(|e| format!("failed to spawn xdotool: {e}"))?;
-        if !status.success() {
-            return Err(format!("xdotool {:?} exited with {status}", args));
-        }
-        if idx == 0 && args_list.len() > 1 {
-            std::thread::sleep(Duration::from_millis(40));
-        } else if idx > 0 {
-            std::thread::sleep(Duration::from_millis(40));
-        }
+    // Give the window manager a moment to settle after the overlay is hidden.
+    std::thread::sleep(Duration::from_millis(30));
+
+    let wid_s = wid.to_string();
+    let _ = run_cmd_timeout(
+        "xdotool",
+        &["windowactivate".to_string(), wid_s.clone()],
+        Duration::from_millis(1500),
+    );
+    let _ = run_cmd_timeout(
+        "xdotool",
+        &["windowfocus".to_string(), wid_s.clone()],
+        Duration::from_millis(1500),
+    );
+    std::thread::sleep(Duration::from_millis(40));
+
+    for chord in &chords {
+        let args = vec!["key".to_string(), "--clearmodifiers".to_string(), chord.clone()];
+        run_cmd_timeout("xdotool", &args, Duration::from_millis(1500))?;
+        std::thread::sleep(Duration::from_millis(40));
     }
     Ok(())
 }
@@ -77,9 +114,9 @@ mod tests {
 
     #[test]
     fn builds_expected_xdotool_sequence() {
-        let chords = vec![vec!["ctrl".into(), "n".into()]];
+        let chords = vec!["ctrl+n".to_string()];
         let args = build_xdotool_args(12345, &chords);
-        assert_eq!(args[0], vec!["windowactivate", "--sync", "12345"]);
-        assert_eq!(args[1], vec!["key", "--clearmodifiers", "ctrl", "n"]);
+        assert_eq!(args[0], vec!["windowactivate", "12345"]);
+        assert_eq!(args[1], vec!["key", "--clearmodifiers", "ctrl+n"]);
     }
 }

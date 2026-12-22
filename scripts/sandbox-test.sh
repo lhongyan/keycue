@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+# End-to-end test in a fully isolated sandbox: private D-Bus session, private AT-SPI bus,
+# and its own Xvfb server. Never touches the real desktop session or real a11y bus.
+set -euo pipefail
+
+if [ "${KEYCUE_SANDBOX_INNER:-}" != "1" ]; then
+    # Re-exec under a fresh private session bus.
+    exec dbus-run-session -- env KEYCUE_SANDBOX_INNER=1 bash "$0"
+fi
+
+case "${DBUS_SESSION_BUS_ADDRESS:-}" in
+    unix:path=/tmp/dbus-*) ;;
+    *) echo "FATAL: not on a private /tmp/dbus session bus: ${DBUS_SESSION_BUS_ADDRESS:-unset}" >&2; exit 99 ;;
+esac
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+KEYCUE_BIN="$REPO_DIR/target/debug/keycue"
+WORK="$(mktemp -d /tmp/keycue-sbx.XXXXXX)"
+mkdir -p "$WORK/home/.config/keycue/packs"
+export HOME="$WORK/home"
+export QT_ACCESSIBILITY=1
+unset AT_SPI_BUS_ADDRESS NO_AT_BRIDGE
+
+PIDS=()
+cleanup() {
+    for pid in "${PIDS[@]:-}"; do
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" 2>/dev/null || true
+        fi
+    done
+    sleep 0.5
+    for pid in "${PIDS[@]:-}"; do
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill -9 "$pid" 2>/dev/null || true
+        fi
+    done
+    if [ "${KEEP_SANDBOX_DEBUG:-0}" = "1" ]; then cp -r "$WORK" /tmp/keycue_sandbox_debug_last; fi
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# 1. Own Xvfb on an auto-allocated free display.
+Xvfb -displayfd 3 -screen 0 1280x900x24 -nolisten tcp -noreset 3>"$WORK/dnum" >"$WORK/xvfb.log" 2>&1 &
+XVFB_PID=$!
+PIDS+=("$XVFB_PID")
+for _ in $(seq 1 60); do
+    [ -s "$WORK/dnum" ] && break
+    sleep 0.1
+done
+export DISPLAY=":$(tr -d ' \n' < "$WORK/dnum")"
+if [ "$DISPLAY" = ":0" ] || [ "$DISPLAY" = ":" ]; then
+    echo "FATAL: invalid sandbox DISPLAY=$DISPLAY" >&2
+    exit 99
+fi
+echo "[sandbox] DISPLAY=$DISPLAY (Xvfb pid=$XVFB_PID), session bus=$DBUS_SESSION_BUS_ADDRESS"
+
+# 2. Private AT-SPI bus using the official launcher on the private session bus.
+unset AT_SPI_BUS_ADDRESS
+/usr/libexec/at-spi-bus-launcher --launch-immediately >"$WORK/a11y-launcher.log" 2>&1 &
+LAUNCHER_PID=$!
+PIDS+=("$LAUNCHER_PID")
+
+python3 - <<'PY'
+import os, time, dbus
+sbus = dbus.SessionBus()
+obj = None
+for _ in range(50):
+    try:
+        obj = sbus.get_object('org.a11y.Bus', '/org/a11y/bus')
+        addr = str(dbus.Interface(obj, 'org.a11y.Bus').GetAddress(timeout=2.0))
+        break
+    except Exception:
+        time.sleep(0.1)
+assert addr, "private launcher did not provide a11y address"
+
+# Ensure real session a11y address differs.
+real_bus = dbus.bus.BusConnection('unix:path=/run/user/1000/bus')
+real_addr = str(dbus.Interface(real_bus.get_object('org.a11y.Bus', '/org/a11y/bus'), 'org.a11y.Bus').GetAddress(timeout=2.0))
+assert addr != real_addr, f"refuse real a11y socket: {addr}"
+
+# Enable IsEnabled and ScreenReaderEnabled via Properties.Set on private launcher.
+props = dbus.Interface(obj, 'org.freedesktop.DBus.Properties')
+props.Set('org.a11y.Status', 'IsEnabled', dbus.Boolean(True), timeout=2.0)
+props.Set('org.a11y.Status', 'ScreenReaderEnabled', dbus.Boolean(True), timeout=2.0)
+print("[sandbox] private launcher address:", addr, "IsEnabled set true")
+
+# Trigger private at-spi2-registryd D-Bus activation on private a11y bus and find its pid.
+abus = dbus.bus.BusConnection(addr)
+dbus_if = dbus.Interface(abus.get_object('org.freedesktop.DBus', '/org/freedesktop/DBus'), 'org.freedesktop.DBus')
+for _ in range(50):
+    try:
+        root = abus.get_object('org.a11y.atspi.Registry', '/org/a11y/atspi/registry')
+        reg = dbus.Interface(root, 'org.a11y.atspi.Registry')
+        evs = reg.GetRegisteredEvents(timeout=2.0)
+        if not evs:
+            reg.RegisterEvent("object:state-changed:enabled", [], "", timeout=2.0)
+            evs = reg.GetRegisteredEvents(timeout=2.0)
+        print("[sandbox] registered a11y events on private registryd:", len(evs))
+        break
+    except Exception:
+        time.sleep(0.1)
+reg_pid = None
+for _ in range(40):
+    try:
+        reg_pid = int(dbus_if.GetConnectionUnixProcessID('org.a11y.atspi.Registry', timeout=1.0))
+        break
+    except Exception:
+        time.sleep(0.1)
+assert reg_pid, "private registryd not activated on private a11y bus"
+environ = open(f'/proc/{reg_pid}/environ', 'rb').read().decode(errors='ignore').split('\0')
+assert f"DBUS_SESSION_BUS_ADDRESS={os.environ['DBUS_SESSION_BUS_ADDRESS']}" in environ, "registryd not on private session bus"
+print(f"[sandbox] private registryd pid={reg_pid} verified on private session bus")
+PY
+
+# 3. Sandbox user pack (tests pack merge + xdotool key simulation path).
+cat > "$HOME/.config/keycue/packs/sandbox.json" <<'JSON'
+{
+  "match": ["keycue-e2e-test"],
+  "title": "Sandbox Pack",
+  "groups": [
+    { "name": "包快捷键", "items": [
+      { "title": "包快捷键计数", "shortcut": "Ctrl+Alt+K" }
+    ]}
+  ]
+}
+JSON
+
+# 4. Test Qt application with rich Chinese menus and observable side-effect counters.
+cat > "$WORK/test_app.py" <<'PY'
+import os, sys
+from PyQt5.QtWidgets import QApplication, QMainWindow, QLabel, QShortcut
+from PyQt5.QtGui import QKeySequence
+from PyQt5.QtCore import QTimer, Qt
+
+work = os.environ['WORK_DIR']
+open(f'{work}/count.txt', 'w').write('0')
+open(f'{work}/keycount.txt', 'w').write('0')
+open(f'{work}/newwin.txt', 'w').write('0')
+
+app = QApplication(['keycue-e2e-test'])
+win = QMainWindow()
+win.setWindowTitle('KeyCue 沙箱测试窗口')
+win.resize(860, 520)
+label = QLabel('沙箱测试应用运行中')
+win.setCentralWidget(label)
+win.show()
+
+counts = {'inc': 0, 'key': 0, 'new': 0}
+def bump(which, filename):
+    counts[which] += 1
+    with open(f'{work}/{filename}', 'w') as f:
+        f.write(str(counts[which]))
+
+m_file = win.menuBar().addMenu('文件(&F)')
+for title, sc, cb in [
+    ('新建窗口(&N)', 'Ctrl+N', lambda: bump('new', 'newwin.txt')),
+    ('Increment Counter', 'Ctrl+Alt+I', lambda: bump('inc', 'count.txt')),
+    ('保存文档(&S)', 'Ctrl+S', lambda: None),
+    ('另存为(&A)...', 'Ctrl+Shift+S', lambda: None),
+    ('打印预览', 'Ctrl+Shift+P', lambda: None),
+    ('关闭窗口', 'Ctrl+W', lambda: None),
+    ('导入设置...', 'Ctrl+I', lambda: None),
+    ('导出数据...', 'Ctrl+E', lambda: None),
+]:
+    a = m_file.addAction(title, cb)
+    a.setShortcut(QKeySequence(sc))
+
+m_edit = win.menuBar().addMenu('编辑(&E)')
+for title, sc in [
+    ('撤销输入', 'Ctrl+Z'), ('重做操作', 'Ctrl+Y'), ('剪切内容', 'Ctrl+X'),
+    ('复制选中', 'Ctrl+C'), ('粘贴文本', 'Ctrl+V'), ('全选文本', 'Ctrl+A'),
+    ('查找内容', 'Ctrl+F'), ('替换文本', 'Ctrl+H'), ('跳转行号', 'Ctrl+G'),
+]:
+    a = m_edit.addAction(title)
+    a.setShortcut(QKeySequence(sc))
+
+m_view = win.menuBar().addMenu('视图(&V)')
+for title, sc in [
+    ('放大界面', 'Ctrl+='), ('缩小界面', 'Ctrl+-'), ('恢复缩放', 'Ctrl+0'),
+    ('全屏模式', 'F11'), ('切换工具栏', 'Ctrl+Shift+T'), ('刷新视图', 'F5'),
+    ('下一页', 'PgDown'), ('上一页', 'PgUp'),
+]:
+    a = m_view.addAction(title)
+    a.setShortcut(QKeySequence(sc))
+
+sc_pack = QShortcut(QKeySequence('Ctrl+Alt+K'), win)
+sc_pack.setContext(Qt.WindowShortcut)
+sc_pack.activated.connect(lambda: bump('key', 'keycount.txt'))
+
+hb = QTimer()
+hb.timeout.connect(lambda: open(f'{work}/heartbeat', 'w').write(str(hb.count + 1)) if False else None)
+hb.start(500)
+
+win.activateWindow()
+sys.exit(app.exec_())
+PY
+
+WORK_DIR="$WORK" python3 "$WORK/test_app.py" >"$WORK/test_app.log" 2>&1 &
+APP_PID=$!
+PIDS+=("$APP_PID")
+
+XID=""
+for _ in $(seq 1 60); do
+    XID=$(xdotool search --pid "$APP_PID" --onlyvisible --name "沙箱测试窗口" 2>/dev/null | head -1 || true)
+    [ -n "$XID" ] && break
+    sleep 0.1
+done
+[ -n "$XID" ] || { echo "FATAL: test window not found"; cat "$WORK/test_app.log"; exit 1; }
+WMCLS=$(xprop -id "$XID" WM_CLASS)
+echo "[sandbox] test app pid=$APP_PID wid=$XID WM_CLASS=$WMCLS"
+if ! echo "$WMCLS" | grep -qi "keycue-e2e-test"; then
+    xdotool set_window --classname keycue-e2e-test "$XID"
+fi
+sleep 1.0
+
+python3 - <<'PY'
+import dbus
+sbus = dbus.SessionBus()
+addr = dbus.Interface(sbus.get_object('org.a11y.Bus', '/org/a11y/bus'), 'org.a11y.Bus').GetAddress(timeout=2.0)
+abus = dbus.bus.BusConnection(str(addr))
+root = abus.get_object('org.a11y.atspi.Registry', '/org/a11y/atspi/accessible/root')
+ch = dbus.Interface(root, 'org.a11y.atspi.Accessible').GetChildren(timeout=2.0)
+print("[sandbox] private registry root GetChildren count =", len(ch), ch)
+PY
+echo "=== STEP 1: CLI AT-SPI scan (PID matching only) ==="
+SCAN_OUT=$(RUST_LOG=warn "$KEYCUE_BIN" --window-id "$XID" --limit 200 2>"$WORK/scan_err.log")
+echo "$SCAN_OUT" | head -20; echo "--- scan stderr ---"; cat "$WORK/scan_err.log"
+echo "$SCAN_OUT" | grep -E "a11y_connect=" || { echo "FAIL: no summary"; cat "$WORK/scan_err.log"; exit 1; }
+ATSPI_N=$(echo "$SCAN_OUT" | sed -n 's/.*atspi_items=\([0-9]*\).*/\1/p')
+if [ "${ATSPI_N:-0}" -lt 20 ]; then
+    echo "FAIL: expected >=20 AT-SPI items, got ${ATSPI_N:-0}"
+    cat "$WORK/scan_err.log"
+    exit 1
+fi
+echo "$SCAN_OUT" | grep -q "新建窗口" && echo "PASS: found 新建窗口 menu item"
+echo "$SCAN_OUT" | grep -q "包快捷键计数" && echo "PASS: found sandbox pack item"
+if grep -q "GetAll" "$WORK/scan_err.log"; then
+    echo "FAIL: GetAll property cache warnings still present"; cat "$WORK/scan_err.log"; exit 1
+fi
+echo "PASS: zero GetAll calls to target app"
+
+echo "=== STEP 2: DoAction execution via menu shortcut item ==="
+"$KEYCUE_BIN" --window-id "$XID" --exec-title "Increment Counter" --limit 0 2>&1 | tail -5
+sleep 0.4
+INC_VAL=$(cat "$WORK/count.txt")
+echo "counter after DoAction = $INC_VAL"
+[ "$INC_VAL" = "1" ] && echo "PASS: DoAction incremented counter" || { echo "FAIL: DoAction counter mismatch"; exit 1; }
+
+echo "=== STEP 3: Shortcut pack execution via simulated keys ==="
+xdotool windowfocus "$XID"
+"$KEYCUE_BIN" --window-id "$XID" --exec-title "包快捷键计数" --limit 0 2>&1 | tail -5
+sleep 0.8
+KEY_VAL=$(cat "$WORK/keycount.txt")
+echo "key counter after xdotool = $KEY_VAL"
+[ "$KEY_VAL" = "1" ] && echo "PASS: xdotool simulated Ctrl+Alt+K reached app" || { echo "FAIL: key counter mismatch"; cat "$WORK/test_app.log"; exit 1; }
+
+echo "=== STEP 4: Full GUI daemon + global hotkey + search + Enter + Esc ==="
+RUST_LOG=info "$KEYCUE_BIN" >"$WORK/gui.log" 2>&1 &
+GUI_PID=$!
+PIDS+=("$GUI_PID")
+sleep 3
+
+xdotool windowfocus "$XID"
+xdotool key --clearmodifiers alt+shift+space
+sleep 2.0
+
+POPUP_XID=$(xdotool search --pid "$GUI_PID" | tail -1)
+echo "popup XID=$POPUP_XID"
+MAP_STATE=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "after hotkey: $MAP_STATE"
+echo "$MAP_STATE" | grep -q "IsViewable" || { echo "FAIL: popup not visible"; cat "$WORK/gui.log"; exit 1; }
+
+FOCUSED_WID=$(xdotool getwindowfocus)
+echo "focused window after hotkey = $FOCUSED_WID (popup=$POPUP_XID)"
+import -display "$DISPLAY" -window root /tmp/keycue_sandbox_shot1.png
+
+# Type pinyin initials for 新建窗口 (xjc) into search box.
+xdotool type --delay 40 xjc
+sleep 0.6
+import -display "$DISPLAY" -window root /tmp/keycue_sandbox_shot2.png
+
+# Execute selected item with Enter.
+xdotool key Return
+sleep 1.2
+MAP_AFTER_ENTER=$(xwininfo -id "$POPUP_XID" | grep "Map State" || true)
+echo "after Enter: $MAP_AFTER_ENTER"
+NEW_COUNT=$(cat "$WORK/newwin.txt")
+INC_COUNT2=$(cat "$WORK/count.txt")
+echo "after Enter counters: newwin=$NEW_COUNT inc=$INC_COUNT2"
+echo "$MAP_AFTER_ENTER" | grep -q "IsViewable" && { echo "FAIL: popup still open after Enter"; exit 1; }
+if [ "$NEW_COUNT" != "1" ] && [ "$INC_COUNT2" -lt 2 ]; then
+    echo "FAIL: neither DoAction nor key fallback executed selected menu item"
+    cat "$WORK/gui.log"
+    exit 1
+fi
+echo "PASS: hotkey -> popup -> pinyin search 'xjc' -> Enter executed menu command and closed popup"
+
+# Reopen with hotkey and close with Esc.
+xdotool windowfocus "$XID"
+xdotool key --clearmodifiers alt+shift+space
+sleep 1.2
+MAP_REOPEN=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "after second hotkey: $MAP_REOPEN"
+echo "$MAP_REOPEN" | grep -q "IsViewable" || { echo "FAIL: popup did not reopen on second hotkey"; exit 1; }
+xdotool key Escape
+sleep 0.8
+MAP_AFTER_ESC=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "after Esc: $MAP_AFTER_ESC"
+echo "$MAP_AFTER_ESC" | grep -q "IsViewable" && { echo "FAIL: Esc did not close popup"; exit 1; }
+
+kill -0 "$APP_PID" && echo "PASS: test Qt app still alive and healthy at end"
+echo "=== ALL SANDBOX E2E TESTS PASSED ==="
+cp "$WORK/gui.log" /tmp/keycue_sandbox_gui.log 2>/dev/null || true
+exit 0

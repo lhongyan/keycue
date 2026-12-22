@@ -153,15 +153,20 @@ pub fn merge_items(
     atspi_items: Vec<ShortcutItem>,
     pack_items: Vec<ShortcutItem>,
 ) -> Vec<ShortcutItem> {
-    let mut seen = HashSet::new();
+    let mut seen_exact = HashSet::new();
+    let mut seen_title_key = HashSet::new();
     let mut out = Vec::new();
-    for it in atspi_items.into_iter().chain(pack_items) {
-        let key = (
-            it.group.clone(),
-            it.title.clone(),
-            it.shortcut.clone(),
-        );
-        if seen.insert(key) {
+    for it in atspi_items {
+        seen_title_key.insert((it.title.clone(), it.shortcut.clone()));
+        seen_exact.insert((it.group.clone(), it.title.clone(), it.shortcut.clone()));
+        out.push(it);
+    }
+    for it in pack_items {
+        if !it.shortcut.is_empty() && seen_title_key.contains(&(it.title.clone(), it.shortcut.clone())) {
+            continue;
+        }
+        let key = (it.group.clone(), it.title.clone(), it.shortcut.clone());
+        if seen_exact.insert(key) {
             out.push(it);
         }
     }

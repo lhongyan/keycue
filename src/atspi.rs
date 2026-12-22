@@ -32,11 +32,54 @@ const MENU_ROLES: &[&str] = &[
 
 const ITEM_ROLES: &[&str] = &["menu-item", "check-menu-item", "radio-menu-item"];
 
+
+fn state_enabled_from_states(states: &[u32]) -> bool {
+    if states.is_empty() {
+        return true;
+    }
+    let word0 = states[0];
+    (word0 & (1u32 << ENABLED_STATE_VALUE)) != 0
+}
+
+pub fn norm_role(r: &str) -> String {
+    r.trim().to_ascii_lowercase().replace(' ', "-")
+}
+
 async fn timed<F, T>(fut: F) -> Option<T>
 where
     F: std::future::Future<Output = zbus::Result<T>>,
 {
-    tokio::time::timeout(CALL_TIMEOUT, fut).await.ok()?.ok()
+    match tokio::time::timeout(CALL_TIMEOUT, fut).await {
+        Ok(Ok(v)) => Some(v),
+        Ok(Err(e)) => {
+            tracing::warn!("atspi call error: {e}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("atspi call timeout (150ms)");
+            None
+        }
+    }
+}
+
+async fn make_proxy(conn: &Connection, bus: &str, path: &str, iface: &str) -> Option<Proxy<'static>> {
+    match zbus::proxy::Builder::new(conn)
+        .destination(bus.to_string())
+        .ok()?
+        .path(path.to_string())
+        .ok()?
+        .interface(iface.to_string())
+        .ok()?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+    {
+        Ok(p) => Some(p),
+        Err(e) => {
+            tracing::warn!("proxy build failed for {bus} {path}: {e}");
+            None
+        }
+    }
 }
 
 pub struct AtspiClient {
@@ -45,10 +88,16 @@ pub struct AtspiClient {
 
 impl AtspiClient {
     pub async fn connect() -> Result<Self, String> {
+        if let Ok(env_addr) = std::env::var("AT_SPI_BUS_ADDRESS") {
+            if !env_addr.trim().is_empty() {
+                let conn = Self::connect_addr(&env_addr).await?;
+                return Ok(Self { conn });
+            }
+        }
+
         let session = Connection::session()
             .await
             .map_err(|e| format!("session bus error: {e}"))?;
-
         let mut addr_result = Self::get_a11y_address(&session).await;
         if addr_result.is_err() {
             tokio::time::sleep(Duration::from_millis(120)).await;
@@ -56,14 +105,17 @@ impl AtspiClient {
         }
         let addr = addr_result?;
         drop(session);
+        let conn = Self::connect_addr(&addr).await?;
+        Ok(Self { conn })
+    }
 
-        let builder = zbus::connection::Builder::address(addr.as_str())
+    async fn connect_addr(addr: &str) -> Result<Connection, String> {
+        let builder = zbus::connection::Builder::address(addr)
             .map_err(|e| format!("bad a11y address {addr}: {e}"))?;
-        let conn = builder
+        builder
             .build()
             .await
-            .map_err(|e| format!("cannot connect to a11y bus: {e}"))?;
-        Ok(Self { conn })
+            .map_err(|e| format!("cannot connect to a11y bus: {e}"))
     }
 
     async fn get_a11y_address(session: &Connection) -> Result<String, String> {
@@ -82,25 +134,11 @@ impl AtspiClient {
     }
 
     async fn accessible_proxy(&self, bus: &str, path: &str) -> Option<Proxy<'static>> {
-        Proxy::new_owned(
-            self.conn.clone(),
-            bus.to_string(),
-            path.to_string(),
-            "org.a11y.atspi.Accessible".to_string(),
-        )
-        .await
-        .ok()
+        make_proxy(&self.conn, bus, path, "org.a11y.atspi.Accessible").await
     }
 
     async fn action_proxy(&self, bus: &str, path: &str) -> Option<Proxy<'static>> {
-        Proxy::new_owned(
-            self.conn.clone(),
-            bus.to_string(),
-            path.to_string(),
-            "org.a11y.atspi.Action".to_string(),
-        )
-        .await
-        .ok()
+        make_proxy(&self.conn, bus, path, "org.a11y.atspi.Action").await
     }
 
     async fn role_name_of(&self, bus: &str, path: &str) -> Option<String> {
@@ -123,21 +161,15 @@ impl AtspiClient {
         if bus_name.is_empty() {
             return None;
         }
-        let proxy = Proxy::new_owned(
-            self.conn.clone(),
-            "org.freedesktop.DBus".to_string(),
-            "/org/freedesktop/DBus".to_string(),
-            "org.freedesktop.DBus".to_string(),
-        )
-        .await
-        .ok()?;
+        let proxy = make_proxy(&self.conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus").await?;
         timed(proxy.call("GetConnectionUnixProcessID", &(bus_name,))).await
     }
 
     async fn has_menu_child(&self, children: &[(String, String)]) -> bool {
         for (b, p) in children.iter().take(4) {
             if let Some(r) = self.role_name_of(b, p).await {
-                if r == "menu" || r == "popup-menu" {
+                let rn = norm_role(&r);
+                if rn == "menu" || rn == "popup-menu" {
                     return true;
                 }
             }
@@ -160,32 +192,22 @@ impl AtspiClient {
         };
         let apps = self.children_of("org.a11y.atspi.Registry", &root_proxy).await;
 
+        // Safety: pid_of_bus only talks to the a11y bus daemon (org.freedesktop.DBus),
+        // never sends messages to non-target applications.
+        // Only applications whose PID matches the target window PID are ever contacted.
         let mut matched_apps: Vec<(String, String)> = Vec::new();
-        let mut fallback_apps: Vec<(String, String)> = Vec::new();
         for (bus, path) in &apps {
             if Instant::now() > deadline {
                 break;
             }
-            let Some(proxy) = self.accessible_proxy(bus, path).await else {
-                continue;
-            };
             let pid = self.pid_of_bus(bus).await.unwrap_or(0);
             if pid != 0 && pid == ctx.pid {
                 matched_apps.push((bus.clone(), path.clone()));
-                continue;
-            }
-            let app_name: String = timed(proxy.get_property("Name")).await.unwrap_or_default();
-            let lower_app = app_name.to_ascii_lowercase();
-            let cls = ctx.wm_class.to_ascii_lowercase();
-            let inst = ctx.wm_instance.to_ascii_lowercase();
-            if (cls.len() >= 4 && (lower_app.contains(&cls) || cls.contains(&lower_app) && !lower_app.is_empty()))
-                || (inst.len() >= 4 && (lower_app.contains(&inst) || inst.contains(&lower_app)))
-            {
-                fallback_apps.push((bus.clone(), path.clone()));
             }
         }
 
-        let target_apps = if matched_apps.is_empty() { fallback_apps } else { matched_apps };
+        let target_apps = matched_apps;
+
         let mut out: Vec<ShortcutItem> = Vec::new();
         let mut scanned_bars: HashSet<String> = HashSet::new();
 
@@ -216,9 +238,10 @@ impl AtspiClient {
             if !visited.insert(format!("{b}{p}")) {
                 continue;
             }
-            let Some(role) = self.role_name_of(&b, &p).await else {
+            let Some(raw_role) = self.role_name_of(&b, &p).await else {
                 continue;
             };
+            let role = norm_role(&raw_role);
             if role == "menu-bar" {
                 bars.push((b, p));
                 continue;
@@ -266,9 +289,10 @@ impl AtspiClient {
             if !visited.insert(format!("{bus}{path}")) {
                 continue;
             }
-            let Some(role) = self.role_name_of(&bus, &path).await else {
+            let Some(raw_role) = self.role_name_of(&bus, &path).await else {
                 continue;
             };
+            let role = norm_role(&raw_role);
             if !MENU_ROLES.contains(&role.as_str()) {
                 continue;
             }
@@ -306,37 +330,33 @@ impl AtspiClient {
             }
 
             let states: Vec<u32> = timed(proxy.call("GetState", &())).await.unwrap_or_default();
-            let enabled = states.is_empty() || states.contains(&ENABLED_STATE_VALUE);
+            let enabled = state_enabled_from_states(&states);
 
-            let has_action = self
-                .role_name_of(&bus, &path)
-                .await
-                .map(|_| true)
-                .unwrap_or(false)
-                && self.has_action_interface(&proxy).await;
-
+            let mut has_action = false;
             let mut shortcut = String::new();
             let mut action_index: i32 = 0;
-            if has_action {
-                if let Some(act_proxy) = self.action_proxy(&bus, &path).await {
+            if let Some(act_proxy) = self.action_proxy(&bus, &path).await {
+                let n_opt: Option<i32> = timed(act_proxy.get_property("NActions")).await;
+                if let Some(n_actions) = n_opt {
+                    has_action = n_actions > 0;
+                    for idx in 0..n_actions.min(8) {
+                        let kb: String =
+                            timed(act_proxy.call("GetKeyBinding", &(idx,))).await.unwrap_or_default();
+                        if !kb.trim().is_empty() {
+                            shortcut = kb.trim().to_string();
+                            action_index = idx;
+                            break;
+                        }
+                    }
+                } else {
                     let actions: Option<Vec<(String, String, String)>> =
                         timed(act_proxy.call("GetActions", &())).await;
                     if let Some(actions) = actions {
+                        has_action = !actions.is_empty();
                         for (idx, (_, _, kb)) in actions.iter().enumerate() {
                             if !kb.trim().is_empty() {
                                 shortcut = kb.trim().to_string();
                                 action_index = idx as i32;
-                                break;
-                            }
-                        }
-                    } else {
-                        let n_actions: i32 = timed(act_proxy.get_property("NActions")).await.unwrap_or(0);
-                        for idx in 0..n_actions.min(8) {
-                            let kb: String =
-                                timed(act_proxy.call("GetKeyBinding", &(idx,))).await.unwrap_or_default();
-                            if !kb.trim().is_empty() {
-                                shortcut = kb.trim().to_string();
-                                action_index = idx;
                                 break;
                             }
                         }
@@ -378,11 +398,6 @@ impl AtspiClient {
         }
     }
 
-    async fn has_action_interface(&self, proxy: &Proxy<'static>) -> bool {
-        let ifaces: Vec<String> = timed(proxy.call("GetInterfaces", &())).await.unwrap_or_default();
-        ifaces.iter().any(|i| i == "org.a11y.atspi.Action")
-    }
-
     pub async fn do_action(&self, bus: &str, path: &str, index: i32) -> Result<bool, String> {
         let proxy = self
             .action_proxy(bus, path)
@@ -407,8 +422,24 @@ pub fn dedup_shortcuts(items: Vec<ShortcutItem>) -> Vec<ShortcutItem> {
 
 #[cfg(test)]
 mod tests {
-    use super::dedup_shortcuts;
+    use super::{dedup_shortcuts, norm_role, state_enabled_from_states};
     use crate::model::{ExecAction, ShortcutItem};
+
+    #[test]
+    fn state_mask_word0_bit8_means_enabled() {
+        assert!(state_enabled_from_states(&[16777472, 0]));
+        assert!(!state_enabled_from_states(&[0, 0]));
+        assert!(state_enabled_from_states(&[]));
+    }
+
+    #[test]
+    fn normalizes_qt_space_roles_to_kebab_case() {
+        assert_eq!(norm_role("menu bar"), "menu-bar");
+        assert_eq!(norm_role("menu item"), "menu-item");
+        assert_eq!(norm_role("check menu item"), "check-menu-item");
+        assert_eq!(norm_role("popup menu"), "popup-menu");
+        assert_eq!(norm_role("menu-bar"), "menu-bar");
+    }
 
     #[test]
     fn dedups_by_group_title_shortcut() {

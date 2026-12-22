@@ -1,18 +1,27 @@
 pub fn strip_mnemonic(s: &str) -> String {
     let trimmed = s.trim();
-    let bytes = trimmed.as_bytes();
-    if bytes.len() >= 4 && trimmed.ends_with(')') {
-        if let Some(open) = trimmed.rfind('(') {
-            let inside = &trimmed[open + 1..trimmed.len() - 1];
-            if open > 0 && inside.chars().count() == 1 && inside.is_ascii() {
-                if inside.chars().all(|c| c.is_ascii_alphanumeric()) {
-                    return trimmed[..open].trim_end().to_string();
+    let mut out = String::with_capacity(trimmed.len());
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        // Remove Qt-style "(&X)" or "(X)" mnemonic markers.
+        if chars[i] == '(' {
+            if i + 3 < chars.len() && chars[i + 1] == '&' && chars[i + 2].is_ascii_alphanumeric() && chars[i + 3] == ')' {
+                i += 4;
+                continue;
+            }
+            if i + 2 < chars.len() && chars[i + 1].is_ascii_alphanumeric() && chars[i + 2] == ')' {
+                let after = chars[i + 3..].iter().collect::<String>();
+                if after.trim().is_empty() || after.trim().starts_with("...") || after.trim().starts_with('…') {
+                    i += 3;
+                    continue;
                 }
             }
         }
+        out.push(chars[i]);
+        i += 1;
     }
-    let _ = bytes;
-    trimmed.to_string()
+    out.trim_end().to_string()
 }
 
 fn display_key_name(name: &str) -> Option<String> {
@@ -80,17 +89,6 @@ pub fn normalize_shortcut(raw: &str) -> String {
     }
 }
 
-fn modifier_xdotool(part: &str) -> Option<&'static str> {
-    match part.trim().to_ascii_lowercase().as_str() {
-        "ctrl" | "control" => Some("ctrl"),
-        "shift" => Some("shift"),
-        "alt" => Some("alt"),
-        "super" | "meta" | "win" | "winkey" => Some("super"),
-        "altgr" => Some("alt"),
-        _ => None,
-    }
-}
-
 fn key_xdotool(part: &str) -> String {
     let lower = part.trim().to_ascii_lowercase();
     match lower.as_str() {
@@ -119,7 +117,23 @@ fn key_xdotool(part: &str) -> String {
             }
             let chars: Vec<char> = part.trim().chars().collect();
             if chars.len() == 1 {
-                chars[0].to_ascii_lowercase().to_string()
+                let mapped = match chars[0] {
+                    '+' => "plus",
+                    '=' => "equal",
+                    '-' => "minus",
+                    '/' => "slash",
+                    '.' => "period",
+                    ',' => "comma",
+                    '[' => "bracketleft",
+                    ']' => "bracketright",
+                    '\\' => "backslash",
+                    ';' => "semicolon",
+                    '\'' => "apostrophe",
+                    '`' => "grave",
+                    c if c.is_ascii_alphanumeric() => return c.to_ascii_lowercase().to_string(),
+                    _ => return chars[0].to_string(),
+                };
+                mapped.to_string()
             } else {
                 part.trim().to_string()
             }
@@ -127,21 +141,41 @@ fn key_xdotool(part: &str) -> String {
     }
 }
 
-pub fn to_xdotool_chords(s: &str) -> Vec<Vec<String>> {
+pub fn to_xdotool_chords(s: &str) -> Vec<String> {
+    const PREFIXES: &[(&str, &str)] = &[
+        ("ctrl+", "ctrl"),
+        ("control+", "ctrl"),
+        ("shift+", "shift"),
+        ("altgr+", "alt"),
+        ("alt+", "alt"),
+        ("super+", "super"),
+        ("meta+", "super"),
+        ("win+", "super"),
+    ];
     s.split_whitespace()
         .filter_map(|seg| {
-            let mut out: Vec<String> = Vec::new();
-            for part in seg.split('+') {
-                if part.trim().is_empty() {
-                    continue;
-                }
-                if let Some(m) = modifier_xdotool(part) {
-                    out.push(m.to_string());
+            let mut mods: Vec<&str> = Vec::new();
+            let mut rest = seg.trim();
+            loop {
+                let lower = rest.to_ascii_lowercase();
+                if let Some((pre, m)) = PREFIXES.iter().find(|(p, _)| lower.starts_with(p)) {
+                    if !mods.contains(m) {
+                        mods.push(*m);
+                    }
+                    rest = &rest[pre.len()..];
                 } else {
-                    out.push(key_xdotool(part));
+                    break;
                 }
             }
-            if out.is_empty() { None } else { Some(out) }
+            if rest.is_empty() {
+                return None;
+            }
+            let key = key_xdotool(rest);
+            if mods.is_empty() {
+                Some(key)
+            } else {
+                Some(format!("{}+{}", mods.join("+"), key))
+            }
         })
         .collect()
 }
@@ -156,6 +190,7 @@ mod tests {
         assert_eq!(strip_mnemonic("新建窗口(W) "), "新建窗口");
         assert_eq!(strip_mnemonic("New"), "New");
         assert_eq!(strip_mnemonic("选项(AB)"), "选项(AB)");
+        assert_eq!(strip_mnemonic("另存为(&A)..."), "另存为...");
     }
 
     #[test]
@@ -169,13 +204,14 @@ mod tests {
 
     #[test]
     fn converts_to_xdotool_chords() {
-        assert_eq!(to_xdotool_chords("Ctrl+Shift+N")[0], vec!["ctrl", "shift", "n"]);
-        assert_eq!(to_xdotool_chords("Del")[0], vec!["Delete"]);
-        assert_eq!(to_xdotool_chords("PgUp")[0], vec!["Page_Up"]);
-        assert_eq!(to_xdotool_chords("Esc")[0], vec!["Escape"]);
+        assert_eq!(to_xdotool_chords("Ctrl+Shift+N")[0], "ctrl+shift+n");
+        assert_eq!(to_xdotool_chords("Ctrl+Alt+K")[0], "ctrl+alt+k");
+        assert_eq!(to_xdotool_chords("Del")[0], "Delete");
+        assert_eq!(to_xdotool_chords("PgUp")[0], "Page_Up");
+        assert_eq!(to_xdotool_chords("Esc")[0], "Escape");
+        assert_eq!(to_xdotool_chords("Ctrl+=")[0], "ctrl+equal");
+        assert_eq!(to_xdotool_chords("Ctrl++")[0], "ctrl+plus");
         let chords = to_xdotool_chords("Ctrl+K Ctrl+S");
-        assert_eq!(chords.len(), 2);
-        assert_eq!(chords[0], vec!["ctrl", "k"]);
-        assert_eq!(chords[1], vec!["ctrl", "s"]);
+        assert_eq!(chords, vec!["ctrl+k", "ctrl+s"]);
     }
 }

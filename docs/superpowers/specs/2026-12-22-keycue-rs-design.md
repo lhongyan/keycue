@@ -198,3 +198,14 @@ pub enum ExecAction {
 - **AT-SPI 节点不响应或签名差异**：实测确认 a11y 总线上存在对某些 `GetRoleName` 请求长时间不返回的应用节点，因此**每一个** a11y D-Bus 调用都必须套 `tokio::time::timeout(150ms, ...)`（含 `GetConnectionUnixProcessID`），整体扫描套 600ms 预算；类型签名已在设计阶段内省钉死（见 3.1），若有出入立即用内省 XML 修正并加测试。
 - **zbus runtime**：明确启用 zbus 的 `tokio` feature，worker 用 `tokio::runtime::Runtime`（multi_thread）运行扫描与执行 future，超时也基于 `tokio::time::timeout`。
 - **KWin 焦点/输入框中文 IME**：第一版搜索框支持 ASCII/拼音搜索和中文直接粘贴/输入；若 egui 在 X11 下 IME 候选框定位异常，拼音首字母搜索（`xjc`）是可靠的无 IME 依赖路径。
+
+## 附录：实现与沙箱实测修正（2026-12-22）
+
+实测实现阶段确认以下底层细节并已反映在代码中：
+
+- Qt `GetRoleName` 原始 D-Bus 返回空格分隔角色名（`"menu bar"`、`"menu item"`），代码用 `norm_role` 统一转连字符。
+- Qt `GetState()` 返回的 `au` 是 32 位位掩码字（word0 的第 8 位 `1<<8` 表示 Enabled），不是枚举值列表。
+- 快捷键提取优先用属性 `NActions` + `GetKeyBinding(i)`（Qt 的 `GetActions` 三元组中 keybinding 字段为空）。
+- 禁用 zbus 代理的 `GetAll` 属性预取缓存（`CacheProperties::No`），且只与 PID 匹配目标窗口 `_NET_WM_PID` 的应用进程通信（PID 查询通过 a11y 总线的 `org.freedesktop.DBus` 守护进程完成，不向非目标应用发任何 AT-SPI 消息）。
+- AT-SPI 应用菜单桥懒加载：a11y 注册器上存在事件监听（`RegisterEvent`）时 Qt 应用才实例化 AT-SPI 菜单树。
+- `xdotool key` 组合键必须以单个参数 `ctrl+alt+k` 传入（拆成多个参数会变成依次按下三个独立按键）；调用子进程全部加超时与 kill 保护，避免无 WM 环境下 `--sync` 卡住。
