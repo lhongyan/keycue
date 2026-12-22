@@ -926,81 +926,95 @@ impl eframe::App for KeyCueApp {
 
                         if self.search_mode {
                             // Vim-style bottom-left command line: ':query' plus inline completion hint.
+                            // Paint prompt and hint galley centered on TextEdit's exact galley line so baselines match.
                             let cands = crate::search::completion_candidates(&self.items, &cur_filtered, &self.query, 8);
-                            let preview_label = cands.first().map(|cand| {
+                            let hint_text = cands.first().map(|cand| {
                                 let short = theme::ellipsize_with(cand, 170.0, |s| {
                                     ui.painter()
                                         .layout_no_wrap(s.to_string(), theme::font_regular(11.0), theme::TEXT_MUTED)
                                         .size()
                                         .x
                                 });
-                                format!("  [Tab → {short}]")
+                                format!("[Tab → {short}]")
                             });
                             let prompt_font = theme::font_regular(12.5);
+                            let hint_font = theme::font_regular(11.0);
+                            let hint_galley = hint_text
+                                .map(|s| ui.painter().layout_no_wrap(s, hint_font, theme::TEXT_MUTED));
+                            let hint_w = hint_galley.as_ref().map(|g| g.size().x).unwrap_or(0.0);
+
+                            let colon_galley = ui.painter().layout_no_wrap(
+                                ":".to_string(),
+                                theme::font_bold(13.5),
+                                theme::ACCENT,
+                            );
+                            let colon_w = colon_galley.size().x;
+                            let colon_gap = 7.0;
+                            let hint_gap = if hint_w > 0.0 { 12.0 } else { 0.0 };
+
                             let q_width = ui
                                 .painter()
                                 .layout_no_wrap(self.query.clone(), prompt_font.clone(), theme::TEXT_PRIMARY)
                                 .size()
                                 .x;
-                            let hint_w = preview_label
-                                .as_ref()
-                                .map(|s| {
-                                    ui.painter()
-                                        .layout_no_wrap(s.clone(), theme::font_regular(11.0), theme::TEXT_MUTED)
-                                        .size()
-                                        .x
-                                })
-                                .unwrap_or(0.0);
-                            let avail = ui.available_width();
-                            let edit_w = (q_width + 24.0).clamp(28.0, (avail - hint_w - 32.0).max(28.0));
+
+                            let avail_w = ui.available_width();
+                            let (row_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, 24.0), Sense::hover());
+                            let edit_left = row_rect.min.x + colon_w + colon_gap;
+                            let max_edit_w = (row_rect.max.x - edit_left - hint_w - hint_gap).max(28.0);
+                            let edit_w = (q_width + 20.0).clamp(28.0, max_edit_w);
 
                             let search_id = egui::Id::unique("keycue_search_input");
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                ui.label(
-                                    RichText::new(":")
-                                        .font(theme::font_bold(13.5))
-                                        .color(theme::ACCENT),
+                            let edit_rect = Rect::from_min_max(
+                                egui::pos2(edit_left, row_rect.min.y),
+                                egui::pos2(edit_left + edit_w, row_rect.max.y),
+                            );
+                            let r = ui.put(
+                                edit_rect,
+                                TextEdit::singleline(&mut self.query)
+                                    .id(search_id)
+                                    .desired_width(edit_w)
+                                    .font(prompt_font)
+                                    .text_color(theme::TEXT_PRIMARY)
+                                    .vertical_align(Align::Center)
+                                    .frame(
+                                        egui::Frame::default()
+                                            .fill(Color32::TRANSPARENT)
+                                            .stroke(Stroke::NONE)
+                                            .inner_margin(egui::Margin::ZERO),
+                                    )
+                                    .margin(egui::Margin::ZERO),
+                            );
+                            let line_cy = r.rect.center().y;
+                            ui.painter().galley(
+                                egui::pos2(row_rect.min.x, line_cy - colon_galley.size().y / 2.0),
+                                colon_galley,
+                                theme::ACCENT,
+                            );
+                            if let Some(hg) = hint_galley {
+                                ui.painter().galley(
+                                    egui::pos2(edit_left + edit_w + hint_gap, line_cy - hg.size().y / 2.0),
+                                    hg,
+                                    theme::TEXT_MUTED,
                                 );
-                                ui.add_space(7.0);
-                                let r = ui.add(
-                                    TextEdit::singleline(&mut self.query)
-                                        .id(search_id)
-                                        .desired_width(edit_w)
-                                        .font(prompt_font)
-                                        .text_color(theme::TEXT_PRIMARY)
-                                        .frame(
-                                            egui::Frame::default()
-                                                .fill(Color32::TRANSPARENT)
-                                                .stroke(Stroke::NONE)
-                                                .inner_margin(egui::Margin::ZERO),
-                                        )
-                                        .margin(egui::Margin::ZERO),
-                                );
-                                if r.changed() {
-                                    self.selected = 0;
-                                    ctx.request_repaint();
+                            }
+
+                            if r.changed() {
+                                self.selected = 0;
+                                ctx.request_repaint();
+                            }
+                            if self.completion_move_cursor_end {
+                                self.completion_move_cursor_end = false;
+                                if let Some(mut st) =
+                                    egui::widgets::text_edit::TextEditState::load(&ctx, search_id)
+                                {
+                                    st.cursor.set_char_range(Some(egui::text::CCursorRange::one(
+                                        egui::text::CCursor::end_of_str(&self.query),
+                                    )));
+                                    st.store(&ctx, search_id);
                                 }
-                                if self.completion_move_cursor_end {
-                                    self.completion_move_cursor_end = false;
-                                    if let Some(mut st) =
-                                        egui::widgets::text_edit::TextEditState::load(&ctx, search_id)
-                                    {
-                                        st.cursor.set_char_range(Some(egui::text::CCursorRange::one(
-                                            egui::text::CCursor::end_of_str(&self.query),
-                                        )));
-                                        st.store(&ctx, search_id);
-                                    }
-                                }
-                                r.request_focus();
-                                if let Some(lbl) = preview_label {
-                                    ui.label(
-                                        RichText::new(lbl)
-                                            .font(theme::font_regular(11.0))
-                                            .color(theme::TEXT_MUTED),
-                                    );
-                                }
-                            });
+                            }
+                            r.request_focus();
                         } else {
                             ui.horizontal(|ui| {
                                 ui.label(
