@@ -7,6 +7,7 @@
 - **Qt/KDE 原生应用菜单实时读取**：通过 AT-SPI2（D-Bus）读取目标窗口所属 PID 应用的菜单栏项、快捷键和启用状态，支持子菜单分组。
 - **非 Qt/Electron/浏览器快捷键包兜底**：内置 Chrome、Firefox、VS Code/Cursor、JetBrains、DBeaver、Yakuake/Konsole、KWin 全局快捷键、微信、飞书、uTools 常用快捷键表，并自动合并 VS Code/Cursor 的用户 `keybindings.json`（覆盖与解绑 `-command` 均支持）。
 - **Raycast 风格深色浮层 UI**：深炭灰半透明圆角面板 + 悬浮阴影、暖橙选中态与搜索聚焦描边、按菜单/来源分组分区、组合键拆分为独立立体键帽（JetBrains Mono Medium 显示按键、Inter + Noto Sans CJK SC Bold/Regular 混排标题）；拼音首字母搜索（如 `xjc` 搜「新建窗口」）与快捷键文本搜索（如 `Ctrl+W`）。
+- **分组与排序**：Qt 应用按顶层菜单（文件/编辑/视图等，子菜单项归入所属顶层菜单）分组；无菜单栏应用按快捷键包的功能分组（如「搜索查找 / 编辑操作 / 界面缩放」）；应用自身分组在前，全局系统快捷键（窗口切换 / 窗口状态 / 桌面切换 / 系统工具）排在最后。
 - **双通道执行**：AT-SPI 菜单项优先走 `DoAction` 直接触发菜单动作（无需切换焦点、无快捷键菜单命令也可执行），失败时回退 `xdotool` 模拟按键；快捷键包条目走 `xdotool` 激活原窗口并发送按键序列（支持 `Ctrl+K Ctrl+S` 多段组合）。
 
 ## 构建

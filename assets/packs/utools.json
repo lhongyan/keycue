@@ -3,16 +3,21 @@
   "title": "uTools",
   "groups": [
     {
-      "name": "uTools",
+      "name": "启动与执行",
       "items": [
         { "title": "唤醒 uTools 搜索框", "shortcut": "Alt+Space" },
         { "title": "退出 uTools 窗口", "shortcut": "Esc" },
+        { "title": "确认执行", "shortcut": "Return" },
+        { "title": "上下选择", "shortcut": "Down" }
+      ]
+    },
+    {
+      "name": "编辑操作",
+      "items": [
         { "title": "复制", "shortcut": "Ctrl+C" },
         { "title": "粘贴", "shortcut": "Ctrl+V" },
         { "title": "全选", "shortcut": "Ctrl+A" },
-        { "title": "撤销", "shortcut": "Ctrl+Z" },
-        { "title": "确认执行", "shortcut": "Return" },
-        { "title": "上下选择", "shortcut": "Down" }
+        { "title": "撤销", "shortcut": "Ctrl+Z" }
       ]
     }
   ]

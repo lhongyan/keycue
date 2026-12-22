@@ -3,15 +3,25 @@
   "title": "微信",
   "groups": [
     {
-      "name": "微信",
+      "name": "常用功能",
       "items": [
         { "title": "打开/唤醒微信", "shortcut": "Ctrl+Alt+W" },
         { "title": "微信截图", "shortcut": "Ctrl+Alt+A" },
-        { "title": "搜索", "shortcut": "Ctrl+F" },
+        { "title": "搜索", "shortcut": "Ctrl+F" }
+      ]
+    },
+    {
+      "name": "编辑操作",
+      "items": [
         { "title": "复制", "shortcut": "Ctrl+C" },
         { "title": "粘贴", "shortcut": "Ctrl+V" },
         { "title": "全选", "shortcut": "Ctrl+A" },
-        { "title": "撤销输入", "shortcut": "Ctrl+Z" },
+        { "title": "撤销输入", "shortcut": "Ctrl+Z" }
+      ]
+    },
+    {
+      "name": "窗口",
+      "items": [
         { "title": "关闭当前窗口", "shortcut": "Alt+F4" }
       ]
     }

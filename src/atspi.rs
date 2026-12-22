@@ -364,11 +364,10 @@ impl AtspiClient {
                 }
             }
 
-            let group = if path_titles.is_empty() {
-                "菜单".to_string()
-            } else {
-                path_titles.join(" > ")
-            };
+            let group = path_titles
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "菜单".to_string());
             let title = if clean_name.is_empty() {
                 raw_name.trim().to_string()
             } else {

@@ -139,9 +139,18 @@ fn pack_to_items(pack: &PackFile, user_vscode: Vec<VsCodeBinding>) -> Vec<Shortc
 
 pub fn collect_pack_items(packs: &[PackFile], ctx: &WindowContext) -> Vec<ShortcutItem> {
     let proc_name = read_proc_comm(ctx.pid);
+    let matched: Vec<&PackFile> = packs
+        .iter()
+        .filter(|p| pack_matches(p, ctx, &proc_name))
+        .collect();
+    let is_global = |p: &PackFile| p.match_patterns.iter().any(|m| m.trim() == "*");
+
     let mut out = Vec::new();
-    for pack in packs {
-        if pack_matches(pack, ctx, &proc_name) {
+    for pass_global in [false, true] {
+        for pack in &matched {
+            if is_global(pack) != pass_global {
+                continue;
+            }
             let user_vscode = load_user_vscode_bindings(ctx);
             out.extend(pack_to_items(pack, user_vscode));
         }
@@ -417,7 +426,20 @@ mod tests {
         assert!(items.iter().any(|it| it.shortcut == "Ctrl+W"));
 
         let none_items = collect_pack_items(&packs, &ctx("some-unmatched-tool-xyz", "some-unmatched-tool-xyz"));
-        assert!(none_items.iter().all(|i| i.group == "系统快捷键"));
+        assert!(!none_items.is_empty());
+        assert!(none_items.iter().any(|i| i.group == "窗口切换"));
+        assert!(none_items.iter().any(|i| i.group == "桌面切换"));
+    }
+
+    #[test]
+    fn app_pack_items_come_before_global_system_pack() {
+        let packs = load_builtin_packs();
+        let items = collect_pack_items(&packs, &ctx("Bytedance-feishu", "bytedance-feishu"));
+        let pos_lark = items.iter().position(|i| i.group == "搜索查找").expect("lark group present");
+        let pos_sys = items.iter().position(|i| i.group == "窗口切换").expect("system group present");
+        assert!(pos_lark < pos_sys, "app-specific groups must precede global system groups");
+        assert!(items.iter().any(|i| i.group == "编辑操作"));
+        assert!(items.iter().any(|i| i.group == "界面缩放"));
     }
 
     #[test]
