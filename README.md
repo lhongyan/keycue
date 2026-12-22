@@ -40,8 +40,8 @@ cargo build --release
 ```toml
 hotkey = "Alt+Shift+Space"
 columns = 2
-window_width = 880.0
-window_height = 560.0
+window_width = 720.0
+window_height = 460.0
 show_unbound_items = false
 ```
 
