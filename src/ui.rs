@@ -149,7 +149,6 @@ pub struct KeyCueApp {
     metas: Vec<ItemMeta>,
     query: String,
     search_mode: bool,
-    prompt_char: char,
     completion_move_cursor_end: bool,
     selected: usize,
     scanning: bool,
@@ -196,7 +195,6 @@ impl KeyCueApp {
             metas: Vec::new(),
             query: String::new(),
             search_mode: false,
-            prompt_char: ':',
             completion_move_cursor_end: false,
             selected: 0,
             scanning: false,
@@ -230,7 +228,6 @@ impl KeyCueApp {
         self.opened_at = Instant::now();
         self.query.clear();
         self.search_mode = false;
-        self.prompt_char = ':';
         self.completion_move_cursor_end = false;
         self.selected = 0;
         self.last_scrolled_sel = None;
@@ -383,7 +380,6 @@ impl KeyCueApp {
             // Normal mode: no text input widget exists, so hjkl and / are pure navigation.
             let mut close_popup = false;
             let mut open_search = false;
-            let mut open_colon_char: Option<char> = None;
             ctx.input_mut(|i| {
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
                     close_popup = true;
@@ -414,18 +410,15 @@ impl KeyCueApp {
                     | i.consume_key(Modifiers::NONE, Key::Slash);
                 if colon_key {
                     open_search = true;
-                    open_colon_char = Some(':');
                 }
-                let text_colon = i.events.iter().find_map(|ev| match ev {
-                    egui::Event::Text(t) if t == ":" => Some(':'),
-                    egui::Event::Text(t) if t == "：" => Some('：'),
-                    _ => None,
-                });
-                if let Some(c) = text_colon {
+                let has_colon_text = i
+                    .events
+                    .iter()
+                    .any(|ev| matches!(ev, egui::Event::Text(t) if t == ":" || t == "："));
+                if has_colon_text {
                     i.events
                         .retain(|ev| !matches!(ev, egui::Event::Text(t) if t == ":" || t == "："));
                     open_search = true;
-                    open_colon_char = Some(c);
                 }
                 enter = i.consume_key(Modifiers::NONE, Key::Enter);
             });
@@ -435,7 +428,6 @@ impl KeyCueApp {
             }
             if open_search {
                 self.search_mode = true;
-                self.prompt_char = open_colon_char.unwrap_or(':');
                 self.query.clear();
                 self.selected = 0;
                 self.completion_move_cursor_end = false;
@@ -960,16 +952,17 @@ impl eframe::App for KeyCueApp {
                                 })
                                 .unwrap_or(0.0);
                             let avail = ui.available_width();
-                            let edit_w = (q_width + 24.0).clamp(28.0, (avail - hint_w - 24.0).max(28.0));
+                            let edit_w = (q_width + 24.0).clamp(28.0, (avail - hint_w - 32.0).max(28.0));
 
                             let search_id = egui::Id::unique("keycue_search_input");
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
                                 ui.label(
-                                    RichText::new(self.prompt_char.to_string())
-                                        .font(prompt_font.clone())
+                                    RichText::new(":")
+                                        .font(theme::font_bold(13.5))
                                         .color(theme::ACCENT),
                                 );
+                                ui.add_space(7.0);
                                 let r = ui.add(
                                     TextEdit::singleline(&mut self.query)
                                         .id(search_id)
