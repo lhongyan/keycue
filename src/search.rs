@@ -186,8 +186,9 @@ pub fn move_index(current: usize, len: usize, delta: isize) -> usize {
     if len == 0 {
         return 0;
     }
-    let next = (current as isize + delta).clamp(0, len as isize - 1);
-    next as usize
+    let n = len as isize;
+    let cur = (current.min(len - 1)) as isize;
+    ((cur + delta) % n + n) as usize % len
 }
 
 #[cfg(test)]
@@ -274,11 +275,14 @@ mod tests {
     }
 
     #[test]
-    fn grid_move_clamps_within_bounds() {
-        assert_eq!(move_index(0, 10, -3), 0);
+    fn grid_move_wraps_around_bounds() {
+        assert_eq!(move_index(0, 10, -1), 9);
+        assert_eq!(move_index(9, 10, 1), 0);
+        assert_eq!(move_index(0, 10, -3), 7);
         assert_eq!(move_index(2, 10, 3), 5);
-        assert_eq!(move_index(9, 10, 3), 9);
+        assert_eq!(move_index(9, 10, 3), 2);
+        assert_eq!(move_index(0, 10, -12), 8);
+        assert_eq!(move_index(0, 10, 21), 1);
         assert_eq!(move_index(0, 0, 1), 0);
-        assert_eq!(move_index(8, 10, 3), 9);
     }
 }

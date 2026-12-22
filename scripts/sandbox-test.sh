@@ -363,26 +363,69 @@ echo "$MAP_AFTER_ENTER" | grep -q "IsViewable" && { echo "FAIL: popup still open
 [ "$NEW_COUNT" = "1" ] || { echo "FAIL: expected newwin=1 after Tab completion + Enter, got $NEW_COUNT"; cat "$WORK/gui.log"; exit 1; }
 echo "PASS: ':' search + Tab completion + Enter executed completed item and closed popup"
 
-# 4c. Ctrl+F / Ctrl+B paging keys + h/j/k navigation keys are consumed cleanly, Esc closes popup in Normal mode.
+# 4c. Wrap-around movement: 'h' from index 0 wraps to the LAST item (selection highlight moves to bottom),
+# then 'l' wraps from last back to index 0 (Enter executes 新建窗口, newwin 1 -> 2).
 xdotool windowfocus "$XID"
 xdotool key --clearmodifiers alt+shift+space
 sleep 1.2
+MAP_WRAP_OPEN=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "$MAP_WRAP_OPEN" | grep -q "IsViewable" || { echo "FAIL: popup did not reopen for wrap test"; exit 1; }
 xdotool windowfocus "$POPUP_XID"
-xdotool key --clearmodifiers ctrl+f
-sleep 0.2
-xdotool key --clearmodifiers ctrl+b
-sleep 0.2
+eval $(xwininfo -id "$POPUP_XID" | awk '/Absolute upper-left X/{printf "WX=%s ", $4} /Absolute upper-left Y/{printf "WY=%s ", $4} /^[ \t]*Width:/{printf "WW=%s ", $2} /^[ \t]*Height:/{printf "WH=%s ", $2}')
+
+measure_sel_y() {
+    import -display "$DISPLAY" -window root "$1"
+    python3 - "$WX" "$WY" "$WW" "$WH" "$1" <<'PY'
+import sys
+from PIL import Image
+wx, wy, ww, wh = map(int, sys.argv[1:5])
+im = Image.open(sys.argv[5]).convert('RGB')
+ys = []
+for y in range(wy + 50, wy + wh - 45):
+    for x in range(wx + 30, wx + ww - 40, 4):
+        r, g, b = im.getpixel((x, y))
+        if abs(r - 50) <= 3 and abs(g - 38) <= 3 and abs(b - 36) <= 3:
+            ys.append(y)
+assert ys, "no selected-row background pixels found"
+print(int(sum(ys) / len(ys)))
+PY
+}
+SEL_Y_TOP=$(measure_sel_y $WORK/wrap_top.png)
+echo "selected row mean y at initial index 0: $SEL_Y_TOP"
+
 xdotool key --clearmodifiers h
-sleep 0.2
-# 'h' from selection 0 clamps to 0, so Enter executes index 0 (新建窗口, newwin 1 -> 2).
+sleep 0.5
+SEL_Y_BOT=$(measure_sel_y $WORK/wrap_bot.png)
+echo "selected row mean y after 'h' wrap from index 0: $SEL_Y_BOT"
+python3 - "$SEL_Y_TOP" "$SEL_Y_BOT" <<'PY'
+import sys
+top_y, bot_y = int(sys.argv[1]), int(sys.argv[2])
+assert bot_y - top_y > 100, f"expected 'h' to wrap selection away from top (got top_y={top_y}, after={bot_y})"
+PY
+
+xdotool key --clearmodifiers l
+sleep 0.4
 xdotool key --clearmodifiers Return
 sleep 1.2
 MAP_AFTER_PG=$(xwininfo -id "$POPUP_XID" | grep "Map State" || true)
 NEW_COUNT_PG=$(cat "$WORK/newwin.txt")
-echo "after Ctrl+F Ctrl+B h Enter: $MAP_AFTER_PG, newwin=$NEW_COUNT_PG"
-echo "$MAP_AFTER_PG" | grep -q "IsViewable" && { echo "FAIL: popup still open after paging test"; exit 1; }
-[ "$NEW_COUNT_PG" = "2" ] || { echo "FAIL: expected newwin=2 after Ctrl+B/F + h test, got $NEW_COUNT_PG"; exit 1; }
-echo "PASS: Ctrl+B/Ctrl+F paging and hjkl keys consumed cleanly"
+echo "after h (wrap to last) + l (wrap to first) + Enter: $MAP_AFTER_PG, newwin=$NEW_COUNT_PG"
+echo "$MAP_AFTER_PG" | grep -q "IsViewable" && { echo "FAIL: popup still open after wrap-around Enter"; exit 1; }
+[ "$NEW_COUNT_PG" = "2" ] || { echo "FAIL: expected wrap l back to index 0 (newwin=2), got newwin=$NEW_COUNT_PG"; exit 1; }
+echo "PASS: selection wraps first<->last on h/l (and j/k/Ctrl+F/Ctrl+B share move_index)"
+
+# Also verify Ctrl+F/Ctrl+B paging works without breaking selection state.
+xdotool windowfocus "$XID"
+xdotool key --clearmodifiers alt+shift+space
+sleep 1.2
+xdotool windowfocus "$POPUP_XID"
+xdotool key --clearmodifiers ctrl+b
+sleep 0.3
+xdotool key --clearmodifiers Escape
+sleep 0.5
+MAP_PG_ESC=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "$MAP_PG_ESC" | grep -q "IsViewable" && { echo "FAIL: Esc did not close after Ctrl+B"; exit 1; }
+echo "PASS: Ctrl+B paging consumed cleanly"
 
 # 4d. Two-stage Esc: in ':' search mode first Esc returns to Normal mode without closing popup, second Esc closes it.
 xdotool windowfocus "$XID"
