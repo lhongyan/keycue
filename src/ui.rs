@@ -163,6 +163,7 @@ pub struct KeyCueApp {
     query: String,
     selected: usize,
     scanning: bool,
+    last_scrolled_sel: Option<usize>,
 }
 
 impl KeyCueApp {
@@ -195,6 +196,7 @@ impl KeyCueApp {
             query: String::new(),
             selected: 0,
             scanning: false,
+            last_scrolled_sel: None,
         }
     }
 
@@ -222,6 +224,7 @@ impl KeyCueApp {
         self.opened_at = Instant::now();
         self.query.clear();
         self.selected = 0;
+        self.last_scrolled_sel = None;
         self.gen = self.gen.wrapping_add(1).max(1);
 
         let mut all_packs = self.builtin_packs.clone();
@@ -418,7 +421,9 @@ impl eframe::App for KeyCueApp {
             if let Some((item, wctx)) = self.handle_keys(ctx, &filtered_now) {
                 self.request_execute(item, wctx);
             }
-            ctx.request_repaint_after(Duration::from_millis(150));
+            if self.scanning {
+                ctx.request_repaint_after(Duration::from_millis(80));
+            }
         }
     }
 
@@ -583,8 +588,9 @@ impl eframe::App for KeyCueApp {
                                     }
                                 }
                             });
-                            if row_selected {
+                            if row_selected && self.last_scrolled_sel != Some(self.selected) {
                                 ui.scroll_to_rect(row_rect, Some(Align::Center));
+                                self.last_scrolled_sel = Some(self.selected);
                             }
                         }
                     });

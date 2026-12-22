@@ -96,3 +96,11 @@ bash scripts/sandbox-test.sh
 - `src/search.rs`：`fuzzy-matcher` + `pinyin` 全拼/首字母索引与排序。
 - `src/exec.rs`：`DoAction` 优先 + 带超时保护的 `xdotool` 模拟按键回退（按键用单参数 `ctrl+alt+k` 形式传递）。
 - `src/ui.rs` / `src/main.rs`：eframe 0.38 `logic`/`ui` 回调分离、消息与扫描/执行 worker 线程编排、CJK 字体显式加载（Noto Sans CJK / 文泉驿 / Droid Sans Fallback）。
+
+## 性能与资源实测备注（隔离沙箱测量）
+
+在私有 Xvfb + 私有 D-Bus 沙箱中的实测（Xvfb 无硬件 GPU，使用 Mesa llvmpipe 软件 OpenGL 渲染，开销被放大）：
+
+- **扫描速度**：240 个菜单项的 Qt 测试窗口连续 15 次全新 CLI 扫描，`atspi_items` 均为 240，`menu_scan` 中位数约 170–200ms（区间约 80–350ms）；弹窗打开时先用快捷键包即时渲染，AT-SPI 菜单项后台合并刷新。
+- **隐藏常驻 CPU**：0.00%。30 次连续开合后线程数稳定（沙箱 71 个线程主要为软件渲染 `llvmpipe` 池），RSS 稳定在约 145 MiB 不持续上涨（其中约 69 MiB 是软件渲染独有的 `libLLVM` 与 `libgallium` 映射；真实硬件 GPU 桌面不含该部分）。
+- **打开闲置 CPU**：已修复早期 `scroll_to_rect` 每帧触发滚动动画的问题（改为仅选中项变化时滚动一次、仅扫描期间定时刷新），打开闲置 CPU 从约 767% 降到约 18.5%（软件渲染放大；`keycue` 主线程本身约 2%）。
