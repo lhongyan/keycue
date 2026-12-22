@@ -660,49 +660,10 @@ impl eframe::App for KeyCueApp {
                             });
                         });
 
-                        let mut query_changed = false;
-                        if self.search_mode {
-                            ui.add_space(8.0);
-                            let search_id = egui::Id::unique("keycue_search_box");
-                            egui::Frame::default()
-                                .fill(theme::BG_SEARCH)
-                                .stroke(Stroke::new(1.0, theme::ACCENT_SOFT))
-                                .corner_radius(egui::CornerRadius::same(8))
-                                .inner_margin(egui::Margin::symmetric(11, 6))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        ui.label(RichText::new("/").font(theme::font_bold(14.0)).color(theme::ACCENT));
-                                        let r = ui.add(
-                                            TextEdit::singleline(&mut self.query)
-                                                .id(search_id)
-                                                .hint_text("输入关键词、拼音首字母或快捷键…")
-                                                .desired_width(f32::INFINITY)
-                                                .font(theme::font_regular(13.0))
-                                                .text_color(theme::TEXT_PRIMARY)
-                                                .frame(
-                                                    egui::Frame::default()
-                                                        .fill(Color32::TRANSPARENT)
-                                                        .stroke(Stroke::NONE)
-                                                        .inner_margin(egui::Margin::ZERO),
-                                                )
-                                                .margin(egui::Margin::ZERO),
-                                        );
-                                        if r.changed() {
-                                            query_changed = true;
-                                        }
-                                        r.request_focus();
-                                    });
-                                });
-                        }
-
                         let cur_filtered = filter_items(&self.items, &self.metas, &self.query, show_unbound);
                         let (order_now, groups_now) = theme::visual_order(&self.items, &cur_filtered);
-                        if query_changed {
-                            self.selected = 0;
-                        }
 
-                        ui.add_space(if self.search_mode { 6.0 } else { 8.0 });
+                        ui.add_space(8.0);
                         let cols = self.config.columns.max(1);
                         let content_w = ui.available_width();
                         let gap_x = 8.0;
@@ -876,25 +837,47 @@ impl eframe::App for KeyCueApp {
                         );
                         ui.add_space(6.0);
 
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!("{} / {} 个快捷键", cur_filtered.len(), self.items.len()))
-                                    .font(theme::font_regular(11.0))
-                                    .color(theme::TEXT_MUTED),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let hint = if self.search_mode {
-                                    "↑↓ 选择    Enter 执行    Esc 返回"
-                                } else {
-                                    "hjkl 移动    Ctrl+B/F 翻页    / 搜索    Enter 执行    Esc 关闭"
-                                };
-                                ui.label(
-                                    RichText::new(hint)
-                                        .font(theme::font_regular(11.0))
-                                        .color(theme::TEXT_SECONDARY),
+                        if self.search_mode {
+                            // Vim-style bottom-left command line: '/query' directly on the status bar, no box.
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                ui.label(RichText::new("/").font(theme::font_regular(12.5)).color(theme::ACCENT));
+                                let r = ui.add(
+                                    TextEdit::singleline(&mut self.query)
+                                        .id(egui::Id::unique("keycue_search_input"))
+                                        .desired_width(f32::INFINITY)
+                                        .font(theme::font_regular(12.5))
+                                        .text_color(theme::TEXT_PRIMARY)
+                                        .frame(
+                                            egui::Frame::default()
+                                                .fill(Color32::TRANSPARENT)
+                                                .stroke(Stroke::NONE)
+                                                .inner_margin(egui::Margin::ZERO),
+                                        )
+                                        .margin(egui::Margin::ZERO),
                                 );
+                                if r.changed() {
+                                    self.selected = 0;
+                                    ctx.request_repaint();
+                                }
+                                r.request_focus();
                             });
-                        });
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{} / {} 个快捷键", cur_filtered.len(), self.items.len()))
+                                        .font(theme::font_regular(11.0))
+                                        .color(theme::TEXT_MUTED),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new("hjkl 移动    Ctrl+B/F 翻页    / 搜索    Enter 执行    Esc 关闭")
+                                            .font(theme::font_regular(11.0))
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
+                                });
+                            });
+                        }
                     });
             });
     }
