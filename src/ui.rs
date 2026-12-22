@@ -4,9 +4,10 @@ use crate::exec;
 use crate::model::{ShortcutItem, WindowContext};
 use crate::packs::{self, merge_items};
 use crate::search::{filter_items, move_index, ItemMeta};
+use crate::theme;
 use crate::x11;
 use eframe::egui;
-use egui::{Align, Color32, FontFamily, FontId, Key, Layout, Modifiers, RichText, Sense, Stroke, TextEdit, ViewportCommand};
+use egui::{Align, Color32, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, ViewportCommand};
 use raw_window_handle::HasWindowHandle;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -127,31 +128,6 @@ fn hotkey_loop_once(config: &Config, ui_tx: &mpsc::Sender<UiMsg>, egui_ctx: &egu
     }
 }
 
-fn load_cjk_fonts(ctx: &egui::Context) {
-    let candidates = [
-        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2u32),
-        ("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", 0u32),
-        ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0u32),
-    ];
-    for (path, index) in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            let mut fonts = egui::FontDefinitions::default();
-            let mut fd = egui::FontData::from_owned(bytes);
-            fd.index = index;
-            fonts.font_data.insert("cjk".to_string(), std::sync::Arc::new(fd));
-            for family in [FontFamily::Proportional, FontFamily::Monospace] {
-                fonts
-                    .families
-                    .entry(family)
-                    .or_default()
-                    .push("cjk".to_string());
-            }
-            ctx.set_fonts(fonts);
-            return;
-        }
-    }
-}
-
 pub struct KeyCueApp {
     config: Config,
     builtin_packs: Vec<packs::PackFile>,
@@ -179,9 +155,16 @@ pub struct KeyCueApp {
 
 impl KeyCueApp {
     pub fn new(cc: &eframe::CreationContext<'_>, config: Config, ui_rx: mpsc::Receiver<UiMsg>, work_tx: mpsc::Sender<WorkMsg>) -> Self {
-        load_cjk_fonts(&cc.egui_ctx);
+        theme::load_fonts(&cc.egui_ctx);
         // Solid cursor avoids waking up the GPU/compositor twice a second while overlay is idle.
-        cc.egui_ctx.global_style_mut(|style| style.visuals.text_cursor.blink = false);
+        cc.egui_ctx.global_style_mut(|style| {
+            style.visuals.text_cursor.blink = false;
+            style.visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(249, 115, 62, 90);
+            style.visuals.selection.stroke = Stroke::new(1.0, theme::ACCENT);
+            style.visuals.extreme_bg_color = theme::BG_SEARCH;
+            style.visuals.panel_fill = Color32::TRANSPARENT;
+            style.visuals.window_fill = Color32::TRANSPARENT;
+        });
         let (x11_conn, x11_root) = match x11::open_x11() {
             Ok((c, sn)) => {
                 let r = x11::root_window(&c, sn);
@@ -252,7 +235,9 @@ impl KeyCueApp {
             ctx: target_ctx,
         });
 
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(self.center_pos()));
+        let (pos, size) = self.logical_geometry(ctx);
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(ViewportCommand::Focus);
         ctx.request_repaint();
@@ -275,20 +260,25 @@ impl KeyCueApp {
         Some(wctx)
     }
 
-    fn center_pos(&self) -> egui::Pos2 {
-        let mut sw = 1920.0f32;
-        let mut sh = 1080.0f32;
-        if let Some(conn) = &self.x11_conn {
-            if let Ok(geo) = conn.get_geometry(self.x11_root) {
-                if let Ok(reply) = geo.reply() {
-                    sw = reply.width as f32;
-                    sh = reply.height as f32;
+    fn logical_geometry(&self, ctx: &egui::Context) -> (egui::Pos2, egui::Vec2) {
+        let ppp = ctx.pixels_per_point().max(0.5);
+        let mut mon = ctx
+            .input(|i| i.viewport().monitor_size)
+            .map(|s| (s.x, s.y))
+            .unwrap_or((0.0, 0.0));
+        if mon.0 <= 0.0 || mon.1 <= 0.0 {
+            mon = (1920.0, 1080.0);
+            if let Some(conn) = &self.x11_conn {
+                if let Ok(geo) = conn.get_geometry(self.x11_root) {
+                    if let Ok(reply) = geo.reply() {
+                        mon = (reply.width as f32 / ppp, reply.height as f32 / ppp);
+                    }
                 }
             }
         }
-        let w = self.config.window_width;
-        let h = self.config.window_height;
-        egui::pos2(((sw - w) / 2.0).max(0.0), ((sh - h) / 2.0).max(0.0))
+        let w = self.config.window_width.max(320.0);
+        let h = self.config.window_height.max(240.0);
+        (theme::logical_center_pos(mon.0, mon.1, w, h), egui::vec2(w, h))
     }
 
     fn handle_messages(&mut self, ctx: &egui::Context) {
@@ -380,14 +370,104 @@ impl KeyCueApp {
     }
 }
 
-fn truncate_str(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
-        out.push('…');
-        out
+fn measure_keycaps(ui: &egui::Ui, shortcut: &str) -> f32 {
+    let font = theme::font_key(11.5);
+    let h = 23.0;
+    let p = ui.painter().clone();
+    let mut total_w = 0.0;
+    for (ci, keys) in theme::split_keycaps(shortcut).iter().enumerate() {
+        if ci > 0 {
+            total_w += 12.0;
+        }
+        for (ki, k) in keys.iter().enumerate() {
+            if ki > 0 {
+                total_w += 4.0;
+            }
+            let label = theme::key_label(k);
+            let tw = p
+                .layout_no_wrap(label.to_string(), font.clone(), theme::KEY_TEXT)
+                .size()
+                .x;
+            total_w += (tw + 14.0).max(h * 0.95);
+        }
     }
+    total_w
+}
+
+fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &str, is_sel: bool) -> f32 {
+    let font = theme::font_key(11.5);
+    let h = 23.0;
+    let chords = theme::split_keycaps(shortcut);
+    if chords.is_empty() {
+        return 0.0;
+    }
+
+    let p = ui.painter().clone();
+    let key_w = |label: &str| -> f32 {
+        let tw = p
+            .layout_no_wrap(label.to_string(), font.clone(), theme::KEY_TEXT)
+            .size()
+            .x;
+        (tw + 14.0).max(h * 0.95)
+    };
+
+    let total_w = measure_keycaps(ui, shortcut);
+
+    let mut x = right_x - total_w;
+    let top = center_y - h / 2.0;
+    for (ci, keys) in chords.iter().enumerate() {
+        if ci > 0 {
+            let sep = p.layout_no_wrap("›".to_string(), theme::font_regular(12.0), theme::TEXT_MUTED);
+            p.galley(
+                egui::pos2(x + (12.0 - sep.size().x) / 2.0, top + (h - sep.size().y) / 2.0 - 1.0),
+                sep,
+                theme::TEXT_MUTED,
+            );
+            x += 12.0;
+        }
+        for (ki, k) in keys.iter().enumerate() {
+            if ki > 0 {
+                x += 4.0;
+            }
+            let label = theme::key_label(k);
+            let w = key_w(label);
+            let galley = p.layout_no_wrap(label.to_string(), font.clone(), theme::KEY_TEXT);
+            let r = Rect::from_min_size(egui::pos2(x, top), egui::vec2(w, h));
+            p.rect(
+                r.translate(egui::vec2(0.0, 2.0)),
+                egui::CornerRadius::same(6),
+                theme::KEY_EDGE,
+                Stroke::NONE,
+                StrokeKind::Inside,
+            );
+            p.rect(
+                r,
+                egui::CornerRadius::same(6),
+                theme::KEY_BG,
+                Stroke::new(1.0, if is_sel { Color32::from_rgb(96, 88, 90) } else { theme::KEY_BORDER }),
+                StrokeKind::Inside,
+            );
+            p.galley(
+                egui::pos2(
+                    r.center().x - galley.size().x / 2.0,
+                    top + (h - galley.size().y) / 2.0 - 0.6,
+                ),
+                galley,
+                theme::KEY_TEXT,
+            );
+            x += w;
+        }
+    }
+    total_w
+}
+
+fn paint_magnifier(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+    let p = ui.painter();
+    let c = r.center() + egui::vec2(-1.5, -1.5);
+    let stroke = Stroke::new(1.6, theme::TEXT_MUTED);
+    p.circle_stroke(c, 5.0, stroke);
+    p.line_segment([c + egui::vec2(3.6, 3.6), c + egui::vec2(7.0, 7.0)], stroke);
 }
 
 impl eframe::App for KeyCueApp {
@@ -442,10 +522,11 @@ impl eframe::App for KeyCueApp {
         if self.visible {
             let show_unbound = self.config.show_unbound_items;
             let filtered_now = filter_items(&self.items, &self.metas, &self.query, show_unbound);
-            if self.selected >= filtered_now.len() {
-                self.selected = filtered_now.len().saturating_sub(1);
+            let (order, _) = theme::visual_order(&self.items, &filtered_now);
+            if self.selected >= order.len() {
+                self.selected = order.len().saturating_sub(1);
             }
-            if let Some((item, wctx)) = self.handle_keys(ctx, &filtered_now) {
+            if let Some((item, wctx)) = self.handle_keys(ctx, &order) {
                 self.request_execute(item, wctx);
             }
             if self.scanning {
@@ -454,182 +535,306 @@ impl eframe::App for KeyCueApp {
         }
     }
 
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if !self.visible {
             return;
         }
         let ctx = ui.ctx().clone();
         let show_unbound = self.config.show_unbound_items;
-        let filtered_now = filter_items(&self.items, &self.metas, &self.query, show_unbound);
-
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::default()
-                    .fill(Color32::from_rgba_unmultiplied(24, 26, 32, 250))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(70, 85, 120)))
-                    .corner_radius(egui::CornerRadius::same(12))
-                    .inner_margin(egui::Margin::same(14)),
-            )
+            .frame(egui::Frame::default().fill(Color32::TRANSPARENT).inner_margin(egui::Margin::same(20)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let app_label = self
-                        .ctx_win
-                        .as_ref()
-                        .map(|c| {
-                            let name = if !c.wm_class.is_empty() {
-                                c.wm_class.clone()
-                            } else {
-                                c.wm_instance.clone()
-                            };
-                            if name.is_empty() { "当前应用".to_string() } else { name }
-                        })
-                        .unwrap_or_else(|| "当前应用".to_string());
-                    ui.label(RichText::new(app_label).font(FontId::proportional(15.0)).color(Color32::from_rgb(170, 195, 245)).strong());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let state_txt = if self.scanning {
-                            "正在读取菜单…".to_string()
-                        } else {
-                            format!("匹配 {} / 共 {} 项", filtered_now.len(), self.items.len())
-                        };
-                        ui.label(RichText::new(state_txt).font(FontId::proportional(11.5)).color(Color32::from_rgb(145, 150, 165)));
-                    });
-                });
-
-                let mut query_changed = false;
-                let search_id = egui::Id::unique("keycue_search_box");
-                let search_resp = ui.add(
-                    TextEdit::singleline(&mut self.query)
-                        .id(search_id)
-                        .hint_text("输入命令名、拼音首字母或快捷键（如 xjc / Ctrl+N）…")
-                        .desired_width(f32::INFINITY)
-                        .font(FontId::proportional(15.0))
-                        .margin(egui::Margin::symmetric(10, 7)),
-                );
-                if search_resp.changed() {
-                    query_changed = true;
-                }
-                if self.opened_at.elapsed() < Duration::from_millis(300) {
-                    search_resp.request_focus();
-                }
-
-                let cur_filtered = filter_items(&self.items, &self.metas, &self.query, show_unbound);
-                if query_changed {
-                    self.selected = 0;
-                }
-
-                ui.add_space(6.0);
-                let cols = self.config.columns.max(1);
                 let avail_w = ui.available_width();
-                let gap = 10.0;
-                let cell_w = ((avail_w - (cols as f32 - 1.0) * gap) / cols as f32).max(120.0);
-                let card_h = 56.0;
-                let mut clicked_exec: Option<(ShortcutItem, WindowContext)> = None;
-
-                egui::ScrollArea::vertical()
-                    .id_salt("keycue_scroll")
-                    .max_height(ui.available_height() - 24.0)
+                let avail_h = ui.available_height();
+                egui::Frame::default()
+                    .fill(Color32::from_rgba_unmultiplied(28, 28, 33, 247))
+                    .stroke(Stroke::new(1.0, theme::BORDER_PANEL))
+                    .corner_radius(egui::CornerRadius::same(16))
+                    .shadow(egui::Shadow {
+                        offset: [0, 12],
+                        blur: 30,
+                        spread: 4,
+                        color: Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+                    })
+                    .inner_margin(egui::Margin::symmetric(20, 16))
                     .show(ui, |ui| {
-                        if cur_filtered.is_empty() {
-                            ui.add_space(20.0);
-                            ui.label(
-                                RichText::new("没有匹配的快捷键")
-                                    .font(FontId::proportional(14.0))
-                                    .color(Color32::from_rgb(150, 155, 168)),
-                            );
-                            return;
-                        }
-                        for row_start in (0..cur_filtered.len()).step_by(cols) {
-                            let row_selected = self.selected >= row_start && self.selected < row_start + cols;
-                            let row_rect = egui::Rect::from_min_size(
-                                ui.cursor().min,
-                                egui::vec2(avail_w, card_h + gap),
-                            );
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                for col in 0..cols {
-                                    let f_idx = row_start + col;
-                                    if f_idx >= cur_filtered.len() {
-                                        ui.allocate_exact_size(egui::vec2(cell_w, card_h), Sense::hover());
-                                        continue;
+                        ui.set_min_size(egui::vec2(avail_w - 40.0, avail_h - 32.0));
+
+                        // Header row: app name + window title on the left, status on the right.
+                        ui.horizontal(|ui| {
+                            let (app_label, win_title) = self
+                                .ctx_win
+                                .as_ref()
+                                .map(|c| {
+                                    let name = if !c.wm_class.is_empty() {
+                                        c.wm_class.clone()
+                                    } else {
+                                        c.wm_instance.clone()
+                                    };
+                                    let name = if name.is_empty() { "当前应用".to_string() } else { name };
+                                    let title = if c.title.is_empty() || c.title == name { String::new() } else { c.title.clone() };
+                                    (name, title)
+                                })
+                                .unwrap_or_else(|| ("当前应用".to_string(), String::new()));
+
+                            ui.label(RichText::new(app_label).font(theme::font_bold(16.5)).color(theme::TEXT_PRIMARY));
+                            if !win_title.is_empty() {
+                                ui.add_space(4.0);
+                                ui.add(egui::Label::new(
+                                    RichText::new(win_title).font(theme::font_regular(12.0)).color(theme::TEXT_MUTED),
+                                ).truncate());
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let state_txt = if self.scanning {
+                                    "正在读取菜单…".to_string()
+                                } else {
+                                    format!("共 {} 项", self.items.len())
+                                };
+                                ui.label(RichText::new(state_txt).font(theme::font_regular(11.5)).color(theme::TEXT_MUTED));
+                            });
+                        });
+
+                        ui.add_space(10.0);
+
+                        // Search field inside a custom rounded frame with magnifier icon.
+                        let search_id = egui::Id::unique("keycue_search_box");
+                        let mut query_changed = false;
+                        let has_focus = ctx.memory(|m| m.has_focus(search_id));
+                        egui::Frame::default()
+                            .fill(theme::BG_SEARCH)
+                            .stroke(Stroke::new(
+                                1.0,
+                                if has_focus { theme::ACCENT_SOFT } else { theme::BORDER_SEARCH },
+                            ))
+                            .corner_radius(egui::CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(12, 8))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    paint_magnifier(ui);
+                                    let r = ui.add(
+                                        TextEdit::singleline(&mut self.query)
+                                            .id(search_id)
+                                            .hint_text("搜索功能、拼音首字母或快捷键（如 xjc / Ctrl+N）")
+                                            .desired_width(f32::INFINITY)
+                                            .font(theme::font_regular(14.5))
+                                            .text_color(theme::TEXT_PRIMARY)
+                                            .frame(
+                                                egui::Frame::default()
+                                                    .fill(Color32::TRANSPARENT)
+                                                    .stroke(Stroke::NONE)
+                                                    .inner_margin(egui::Margin::ZERO),
+                                            )
+                                            .margin(egui::Margin::ZERO),
+                                    );
+                                    if r.changed() {
+                                        query_changed = true;
                                     }
-                                    let item_idx = cur_filtered[f_idx];
-                                    let is_sel = f_idx == self.selected;
-                                    let bg = if is_sel {
-                                        Color32::from_rgb(54, 82, 138)
-                                    } else {
-                                        Color32::from_rgb(38, 41, 50)
-                                    };
-                                    let stroke = if is_sel {
-                                        Stroke::new(1.4, Color32::from_rgb(120, 170, 255))
-                                    } else {
-                                        Stroke::new(1.0, Color32::from_rgb(52, 56, 68))
-                                    };
-                                    let item = self.items[item_idx].clone();
-                                    let title_color = if !item.enabled {
-                                        Color32::from_rgb(125, 130, 140)
-                                    } else {
-                                        Color32::WHITE
-                                    };
-                                    let fr = egui::Frame::default()
-                                        .fill(bg)
-                                        .stroke(stroke)
-                                        .corner_radius(egui::CornerRadius::same(8))
-                                        .inner_margin(egui::Margin::symmetric(10, 5))
-                                        .show(ui, |ui| {
-                                          ui.vertical(|ui| {
-                                            ui.set_width(cell_w - 22.0);
-                                            ui.label(
-                                                RichText::new(truncate_str(&item.group, 24))
-                                                    .font(FontId::proportional(11.0))
-                                                    .color(Color32::from_rgb(145, 158, 185)),
-                                            );
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    RichText::new(truncate_str(&item.title, 22))
-                                                        .font(FontId::proportional(14.0))
-                                                        .color(title_color),
-                                                );
-                                                if !item.shortcut.is_empty() {
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        egui::Frame::default()
-                                                            .fill(Color32::from_rgb(48, 54, 70))
-                                                            .corner_radius(egui::CornerRadius::same(5))
-                                                            .inner_margin(egui::Margin::symmetric(6, 1))
-                                                            .show(ui, |ui| {
-                                                                ui.label(
-                                                                    RichText::new(&item.shortcut)
-                                                                        .font(FontId::monospace(12.0))
-                                                                        .color(Color32::from_rgb(165, 212, 255)),
-                                                                );
-                                                            });
-                                                    });
+                                    if self.opened_at.elapsed() < Duration::from_millis(300) {
+                                        r.request_focus();
+                                    }
+                                });
+                            });
+
+                        let cur_filtered = filter_items(&self.items, &self.metas, &self.query, show_unbound);
+                        let (order_now, groups_now) = theme::visual_order(&self.items, &cur_filtered);
+                        if query_changed {
+                            self.selected = 0;
+                        }
+
+                        ui.add_space(8.0);
+                        let cols = self.config.columns.max(1);
+                        let content_w = ui.available_width();
+                        let gap_x = 8.0;
+                        let gap_y = 4.0;
+                        let row_h = 38.0;
+                        let cell_w = ((content_w - (cols as f32 - 1.0) * gap_x) / cols as f32).max(120.0);
+                        let mut clicked_exec: Option<(ShortcutItem, WindowContext)> = None;
+
+                        egui::ScrollArea::vertical()
+                            .id_salt("keycue_scroll")
+                            .auto_shrink([false, false])
+                            .max_height((ui.available_height() - 42.0).max(80.0))
+                            .show(ui, |ui| {
+                                ui.set_width(content_w);
+                                if cur_filtered.is_empty() {
+                                    ui.add_space(36.0);
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            RichText::new("没有匹配的快捷键")
+                                                .font(theme::font_bold(14.0))
+                                                .color(theme::TEXT_SECONDARY),
+                                        );
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new("换个关键词试试，支持拼音首字母（如 xjc）或快捷键组合")
+                                                .font(theme::font_regular(12.0))
+                                                .color(theme::TEXT_MUTED),
+                                        );
+                                    });
+                                    return;
+                                }
+
+                                for (gi, (g_name, positions)) in groups_now.iter().enumerate() {
+                                    ui.add_space(if gi == 0 { 2.0 } else { 12.0 });
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        let (bar_r, _) = ui.allocate_exact_size(egui::vec2(3.0, 13.0), Sense::hover());
+                                        ui.painter().rect(
+                                            bar_r,
+                                            egui::CornerRadius::same(2),
+                                            theme::ACCENT,
+                                            Stroke::NONE,
+                                            StrokeKind::Inside,
+                                        );
+                                        ui.label(
+                                            RichText::new(g_name)
+                                                .font(theme::font_bold(12.0))
+                                                .color(theme::TEXT_SECONDARY),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!("{}", positions.len()))
+                                                .font(theme::font_regular(11.0))
+                                                .color(theme::TEXT_MUTED),
+                                        );
+                                    });
+                                    ui.add_space(4.0);
+
+                                    for row in positions.chunks(cols) {
+                                        let row_rect = Rect::from_min_size(ui.cursor().min, egui::vec2(cell_w, row_h + gap_y));
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = gap_x;
+                                            for &v_idx in row {
+                                                let item_idx = order_now[v_idx];
+                                                let item = self.items[item_idx].clone();
+                                                let is_sel = v_idx == self.selected;
+                                                let (rect, resp) =
+                                                    ui.allocate_exact_size(egui::vec2(cell_w, row_h), Sense::click());
+                                                if is_sel {
+                                                    ui.painter().rect(
+                                                        rect,
+                                                        egui::CornerRadius::same(8),
+                                                        theme::BG_ROW_SEL,
+                                                        Stroke::new(1.0, theme::ACCENT_SOFT),
+                                                        StrokeKind::Inside,
+                                                    );
+                                                    let bar = Rect::from_min_max(
+                                                        rect.min + egui::vec2(3.0, 8.0),
+                                                        egui::pos2(rect.min.x + 6.0, rect.max.y - 8.0),
+                                                    );
+                                                    ui.painter().rect(
+                                                        bar,
+                                                        egui::CornerRadius::same(2),
+                                                        theme::ACCENT,
+                                                        Stroke::NONE,
+                                                        StrokeKind::Inside,
+                                                    );
+                                                } else if resp.hovered() {
+                                                    ui.painter().rect(
+                                                        rect,
+                                                        egui::CornerRadius::same(8),
+                                                        theme::BG_ROW,
+                                                        Stroke::new(1.0, theme::BORDER_PANEL),
+                                                        StrokeKind::Inside,
+                                                    );
                                                 }
-                                            });
-                                          });
+                                                if resp.hovered() {
+                                                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                }
+
+                                                let keycaps_w = if item.shortcut.is_empty() {
+                                                    0.0
+                                                } else {
+                                                    measure_keycaps(ui, &item.shortcut)
+                                                };
+                                                if keycaps_w > 0.0 {
+                                                    paint_keycaps_right(
+                                                        ui,
+                                                        rect.max.x - 11.0,
+                                                        rect.center().y,
+                                                        &item.shortcut,
+                                                        is_sel,
+                                                    );
+                                                }
+                                                let left_pad = if is_sel { 13.0 } else { 11.0 };
+                                                let title_max_w =
+                                                    (cell_w - left_pad - 11.0 - if keycaps_w > 0.0 { keycaps_w + 10.0 } else { 0.0 })
+                                                        .max(20.0);
+                                                let font = theme::font_regular(13.5);
+                                                let title_color = if !item.enabled {
+                                                    theme::TEXT_DISABLED
+                                                } else if is_sel {
+                                                    Color32::WHITE
+                                                } else {
+                                                    theme::TEXT_PRIMARY
+                                                };
+                                                let title_str = theme::ellipsize_with(&item.title, title_max_w, |s| {
+                                                    ui.painter()
+                                                        .layout_no_wrap(s.to_string(), font.clone(), theme::TEXT_PRIMARY)
+                                                        .size()
+                                                        .x
+                                                });
+                                                let galley = ui.painter().layout_no_wrap(
+                                                    title_str,
+                                                    font,
+                                                    title_color,
+                                                );
+                                                ui.painter().galley(
+                                                    egui::pos2(
+                                                        rect.min.x + left_pad,
+                                                        rect.center().y - galley.size().y / 2.0,
+                                                    ),
+                                                    galley,
+                                                    title_color,
+                                                );
+
+                                                if resp.clicked() {
+                                                    if let Some(wctx) = self.ctx_win.clone() {
+                                                        clicked_exec = Some((item.clone(), wctx));
+                                                    }
+                                                }
+                                            }
                                         });
-                                    let resp = ui.interact(fr.response.rect, egui::Id::unique(("keycue_card", item_idx)), Sense::click());
-                                    if resp.clicked() {
-                                        if let Some(wctx) = self.ctx_win.clone() {
-                                            clicked_exec = Some((item.clone(), wctx));
+                                        if row.contains(&self.selected) && self.last_scrolled_sel != Some(self.selected) {
+                                            ui.scroll_to_rect(row_rect, None);
+                                            self.last_scrolled_sel = Some(self.selected);
                                         }
                                     }
                                 }
                             });
-                            if row_selected && self.last_scrolled_sel != Some(self.selected) {
-                                ui.scroll_to_rect(row_rect, Some(Align::Center));
-                                self.last_scrolled_sel = Some(self.selected);
-                            }
+
+                        if let Some((item, wctx)) = clicked_exec {
+                            self.hide_popup(&ctx);
+                            self.request_execute(item, wctx);
                         }
+
+                        ui.add_space(8.0);
+                        let line_y = ui.cursor().top();
+                        ui.painter().line_segment(
+                            [egui::pos2(ui.cursor().left(), line_y), egui::pos2(ui.cursor().right(), line_y)],
+                            Stroke::new(1.0, theme::BORDER_PANEL),
+                        );
+                        ui.add_space(8.0);
+
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{} / {} 个快捷键", cur_filtered.len(), self.items.len()))
+                                    .font(theme::font_regular(11.5))
+                                    .color(theme::TEXT_MUTED),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new("↑↓ 选择     Tab 切换     Enter 执行     Esc 关闭")
+                                        .font(theme::font_regular(11.5))
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                            });
+                        });
                     });
-
-                if let Some((item, wctx)) = clicked_exec {
-                    self.hide_popup(&ctx);
-                    self.request_execute(item, wctx);
-                }
-
-                ui.add_space(2.0);
-                let footer = "↑↓ 移动 · Tab 逐项 · Enter 执行 · Esc 关闭".to_string();
-                ui.label(RichText::new(footer).font(FontId::proportional(11.0)).color(Color32::from_rgb(130, 136, 150)));
             });
     }
 }

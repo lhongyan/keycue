@@ -6,7 +6,7 @@
 
 - **Qt/KDE 原生应用菜单实时读取**：通过 AT-SPI2（D-Bus）读取目标窗口所属 PID 应用的菜单栏项、快捷键和启用状态，支持子菜单分组。
 - **非 Qt/Electron/浏览器快捷键包兜底**：内置 Chrome、Firefox、VS Code/Cursor、JetBrains、DBeaver、Yakuake/Konsole、KWin 全局快捷键、微信、飞书、uTools 常用快捷键表，并自动合并 VS Code/Cursor 的用户 `keybindings.json`（覆盖与解绑 `-command` 均支持）。
-- **KeyCue 式网格 UI**：egui 深色圆角面板、3 列卡片网格、快捷键胶囊标签；拼音首字母搜索（如 `xjc` 搜「新建窗口」）与快捷键文本搜索（如 `Ctrl+W`）。
+- **Raycast 风格深色浮层 UI**：深炭灰半透明圆角面板 + 悬浮阴影、暖橙选中态与搜索聚焦描边、按菜单/来源分组分区、组合键拆分为独立立体键帽（JetBrains Mono Medium 显示按键、Inter + Noto Sans CJK SC Bold/Regular 混排标题）；拼音首字母搜索（如 `xjc` 搜「新建窗口」）与快捷键文本搜索（如 `Ctrl+W`）。
 - **双通道执行**：AT-SPI 菜单项优先走 `DoAction` 直接触发菜单动作（无需切换焦点、无快捷键菜单命令也可执行），失败时回退 `xdotool` 模拟按键；快捷键包条目走 `xdotool` 激活原窗口并发送按键序列（支持 `Ctrl+K Ctrl+S` 多段组合）。
 
 ## 构建
@@ -39,9 +39,9 @@ cargo build --release
 
 ```toml
 hotkey = "Alt+Shift+Space"
-columns = 3
-window_width = 1100.0
-window_height = 700.0
+columns = 2
+window_width = 880.0
+window_height = 560.0
 show_unbound_items = false
 ```
 
@@ -115,7 +115,8 @@ bash scripts/sandbox-test.sh
 - `src/packs.rs`：内置 JSON 包、用户目录包、VS Code `keybindings.json`（含 JSONC 注释/尾逗号清洗）合并。
 - `src/search.rs`：`fuzzy-matcher` + `pinyin` 全拼/首字母索引与排序。
 - `src/exec.rs`：`DoAction` 优先 + 带超时保护的 `xdotool` 模拟按键回退（按键用单参数 `ctrl+alt+k` 形式传递）。
-- `src/ui.rs` / `src/main.rs`：eframe 0.38 `logic`/`ui` 回调分离、消息与扫描/执行 worker 线程编排、CJK 字体显式加载（Noto Sans CJK / 文泉驿 / Droid Sans Fallback）。
+- `src/theme.rs`：Raycast 风格配色、字体加载（Inter / Noto Sans CJK SC Regular+Bold / JetBrains Mono Medium，缺字体时回退 Hack/文泉驿/Droid Sans）、组合键拆键与按像素宽度省略号截断、分组视觉顺序。
+- `src/ui.rs` / `src/main.rs`：eframe 0.38 `logic`/`ui` 回调分离、消息与扫描/执行 worker 线程编排、透明背景圆角面板绘制与按逻辑屏幕尺寸（`monitor_size`）居中定位。
 
 ## 性能与资源实测备注（隔离沙箱测量）
 

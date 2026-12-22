@@ -20,6 +20,12 @@ KEYCUE_BIN="$REPO_DIR/target/debug/keycue"
 WORK="$(mktemp -d /tmp/keycue-sbx.XXXXXX)"
 mkdir -p "$WORK/home/.config/keycue/packs"
 export HOME="$WORK/home"
+REAL_HOME="/home/lihongyan"
+if [ -d "$REAL_HOME/.local/share/fonts" ]; then
+    mkdir -p "$HOME/.local/share/fonts/JetBrainsMono"
+    ln -sf "$REAL_HOME"/.local/share/fonts/Inter_18pt-*.ttf "$HOME/.local/share/fonts/" 2>/dev/null || true
+    ln -sf "$REAL_HOME"/.local/share/fonts/JetBrainsMono/JetBrainsMono-*.ttf "$HOME/.local/share/fonts/JetBrainsMono/" 2>/dev/null || true
+fi
 export QT_ACCESSIBILITY=1
 unset AT_SPI_BUS_ADDRESS NO_AT_BRIDGE
 

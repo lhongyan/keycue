@@ -15,9 +15,9 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             hotkey: "Alt+Shift+Space".to_string(),
-            columns: 3,
-            window_width: 1100.0,
-            window_height: 700.0,
+            columns: 2,
+            window_width: 880.0,
+            window_height: 560.0,
             show_unbound_items: false,
         }
     }
@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn default_config_roundtrips_toml() {
         let cfg = Config::default();
-        assert_eq!(cfg.columns, 3);
+        assert_eq!(cfg.columns, 2);
         assert_eq!(cfg.hotkey, "Alt+Shift+Space");
         let text = toml::to_string_pretty(&cfg).unwrap();
         let back: Config = toml::from_str(&text).unwrap();

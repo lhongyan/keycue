@@ -181,6 +181,7 @@ fn main() {
             .with_title("keycue")
             .with_app_id("keycue")
             .with_decorations(false)
+            .with_transparent(true)
             .with_resizable(false)
             .with_window_level(egui::WindowLevel::AlwaysOnTop)
             .with_taskbar(false)
