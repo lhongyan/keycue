@@ -7,7 +7,7 @@ use crate::search::{filter_items, move_index, ItemMeta};
 use crate::theme;
 use crate::x11;
 use eframe::egui;
-use egui::{Align, Color32, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, ViewportCommand};
+use egui::{Align, Color32, FontId, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, ViewportCommand};
 use raw_window_handle::HasWindowHandle;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -447,7 +447,38 @@ fn measure_keycaps(ui: &egui::Ui, shortcut: &str) -> f32 {
     total_w
 }
 
-fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &str, is_sel: bool) -> f32 {
+fn title_layout_job(
+    text: &str,
+    font: FontId,
+    base_color: Color32,
+    hl_color: Color32,
+    indices: &[usize],
+) -> egui::text::LayoutJob {
+    let hl: std::collections::HashSet<usize> = indices.iter().copied().collect();
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    let mut cur = String::new();
+    let mut cur_hl: Option<bool> = None;
+    for (i, ch) in text.chars().enumerate() {
+        let is_hl = hl.contains(&i);
+        if cur_hl != Some(is_hl) {
+            if let Some(prev) = cur_hl {
+                let col = if prev { hl_color } else { base_color };
+                job.append(&cur, 0.0, egui::TextFormat { font_id: font.clone(), color: col, ..Default::default() });
+                cur.clear();
+            }
+            cur_hl = Some(is_hl);
+        }
+        cur.push(ch);
+    }
+    if let Some(prev) = cur_hl {
+        let col = if prev { hl_color } else { base_color };
+        job.append(&cur, 0.0, egui::TextFormat { font_id: font.clone(), color: col, ..Default::default() });
+    }
+    job
+}
+
+fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &str, is_sel: bool, accented: bool) -> f32 {
     let font = theme::font_key(11.0);
     let h = 20.0;
     let chords = theme::split_keycaps(shortcut);
@@ -484,7 +515,15 @@ fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &st
             }
             let label = theme::key_label(k);
             let w = key_w(label);
-            let galley = p.layout_no_wrap(label.to_string(), font.clone(), theme::KEY_TEXT);
+            let txt_col = if accented { theme::ACCENT } else { theme::KEY_TEXT };
+            let border_col = if accented {
+                theme::ACCENT_SOFT
+            } else if is_sel {
+                Color32::from_rgb(96, 88, 90)
+            } else {
+                theme::KEY_BORDER
+            };
+            let galley = p.layout_no_wrap(label.to_string(), font.clone(), txt_col);
             let r = Rect::from_min_size(egui::pos2(x, top), egui::vec2(w, h));
             p.rect(
                 r.translate(egui::vec2(0.0, 1.8)),
@@ -497,7 +536,7 @@ fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &st
                 r,
                 egui::CornerRadius::same(5),
                 theme::KEY_BG,
-                Stroke::new(1.0, if is_sel { Color32::from_rgb(96, 88, 90) } else { theme::KEY_BORDER }),
+                Stroke::new(1.0, border_col),
                 StrokeKind::Inside,
             );
             p.galley(
@@ -506,7 +545,7 @@ fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &st
                     top + (h - galley.size().y) / 2.0 - 0.5,
                 ),
                 galley,
-                theme::KEY_TEXT,
+                txt_col,
             );
             x += w;
         }
@@ -768,15 +807,6 @@ impl eframe::App for KeyCueApp {
                                                 } else {
                                                     measure_keycaps(ui, &item.shortcut)
                                                 };
-                                                if keycaps_w > 0.0 {
-                                                    paint_keycaps_right(
-                                                        ui,
-                                                        rect.max.x - 11.0,
-                                                        rect.center().y,
-                                                        &item.shortcut,
-                                                        is_sel,
-                                                    );
-                                                }
                                                 let left_pad = if is_sel { 11.0 } else { 10.0 };
                                                 let title_max_w =
                                                     (cell_w - left_pad - 10.0 - if keycaps_w > 0.0 { keycaps_w + 10.0 } else { 0.0 })
@@ -795,11 +825,29 @@ impl eframe::App for KeyCueApp {
                                                         .size()
                                                         .x
                                                 });
-                                                let galley = ui.painter().layout_no_wrap(
-                                                    title_str,
-                                                    font,
-                                                    title_color,
-                                                );
+                                                let searching = !self.query.trim().is_empty();
+                                                let (hl_indices, sc_hit) = if searching {
+                                                    crate::search::match_highlights(&title_str, &item.shortcut, &self.query)
+                                                } else {
+                                                    (Vec::new(), false)
+                                                };
+                                                if keycaps_w > 0.0 {
+                                                    paint_keycaps_right(
+                                                        ui,
+                                                        rect.max.x - 11.0,
+                                                        rect.center().y,
+                                                        &item.shortcut,
+                                                        is_sel,
+                                                        sc_hit,
+                                                    );
+                                                }
+                                                let hl_color = theme::ACCENT;
+                                                let galley = if hl_indices.is_empty() {
+                                                    ui.painter().layout_no_wrap(title_str, font, title_color)
+                                                } else {
+                                                    let job = title_layout_job(&title_str, font, title_color, hl_color, &hl_indices);
+                                                    ui.painter().layout_job(job)
+                                                };
                                                 ui.painter().galley(
                                                     egui::pos2(
                                                         rect.min.x + left_pad,

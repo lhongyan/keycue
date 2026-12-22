@@ -33,6 +33,68 @@ impl ItemMeta {
     }
 }
 
+/// Computes character indices in `title` that explain the query match (for UI highlighting),
+/// plus whether the query fuzzy-matches `shortcut`. For direct fuzzy and pinyin-initial matches,
+/// the number of highlighted title characters equals the query character count.
+pub fn match_highlights(title: &str, shortcut: &str, query: &str) -> (Vec<usize>, bool) {
+    let q = query.trim();
+    if q.is_empty() {
+        return (Vec::new(), false);
+    }
+    let matcher = SkimMatcherV2::default();
+    let q_lower = q.to_lowercase();
+    let is_ascii = q.is_ascii();
+    let shortcut_query = q_lower.contains('+')
+        || q_lower.starts_with("ctrl")
+        || q_lower.starts_with("alt")
+        || q_lower.starts_with("shift");
+
+    let mut title_indices: Vec<usize> = Vec::new();
+    if let Some((_, idxs)) = matcher.fuzzy_indices(title, q) {
+        title_indices = idxs;
+    } else if is_ascii && q_lower.chars().count() >= 2 && !q_lower.contains('+') {
+        let mut initials_str = String::new();
+        let mut full_str = String::new();
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        for ch in title.chars() {
+            let start = full_str.len();
+            match ch.to_pinyin() {
+                Some(p) => {
+                    initials_str.push_str(p.first_letter());
+                    full_str.push_str(p.plain());
+                }
+                None => {
+                    let lc = ch.to_lowercase().next().unwrap_or(ch);
+                    initials_str.push(lc);
+                    full_str.push(lc);
+                }
+            }
+            spans.push((start, full_str.len()));
+        }
+        if let Some((_, idxs)) = matcher.fuzzy_indices(&initials_str, &q_lower) {
+            title_indices = idxs;
+        } else if let Some((_, pidxs)) = matcher.fuzzy_indices(&full_str, &q_lower) {
+            let mut set = std::collections::BTreeSet::new();
+            for pi in pidxs {
+                if let Some(ci) = spans.iter().position(|(s, e)| *s <= pi && pi < *e) {
+                    set.insert(ci);
+                }
+            }
+            title_indices = set.into_iter().collect();
+        }
+    }
+
+    let shortcut_hit = !shortcut.is_empty()
+        && (shortcut_query || is_ascii)
+        && matcher
+            .fuzzy_match(&shortcut.to_ascii_lowercase(), &q_lower)
+            .is_some();
+
+    title_indices.sort_unstable();
+    title_indices.dedup();
+    (title_indices, shortcut_hit)
+}
+
 pub fn filter_items(
     items: &[ShortcutItem],
     metas: &[ItemMeta],
@@ -103,7 +165,24 @@ pub fn move_index(current: usize, len: usize, delta: isize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{filter_items, move_index, ItemMeta};
+    use super::{filter_items, match_highlights, move_index, ItemMeta};
+
+    #[test]
+    fn highlights_pinyin_initials_and_direct_chars() {
+        let (idxs, sc) = match_highlights("新建窗口", "Ctrl+N", "xjc");
+        assert_eq!(idxs, vec![0, 1, 2]);
+        assert!(!sc);
+
+        let (idxs2, _) = match_highlights("新建窗口", "Ctrl+N", "新建");
+        assert_eq!(idxs2, vec![0, 1]);
+
+        let (idxs3, sc3) = match_highlights("保存文档", "Ctrl+S", "ctrl+s");
+        assert!(idxs3.is_empty());
+        assert!(sc3);
+
+        let (empty, sc_empty) = match_highlights("新建窗口", "Ctrl+N", "  ");
+        assert!(empty.is_empty() && !sc_empty);
+    }
     use crate::model::{ExecAction, ShortcutItem};
 
     fn item(group: &str, title: &str, shortcut: &str) -> ShortcutItem {
