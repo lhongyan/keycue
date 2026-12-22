@@ -1,4 +1,4 @@
-# keycue-rs 设计文档（类 KeyCue 的 Linux 全局快捷键速查与执行工具）
+# keycue 设计文档（类 KeyCue 的 Linux 全局快捷键速查与执行工具）
 
 日期：2026-12-22
 状态：已批准
