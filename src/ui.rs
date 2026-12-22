@@ -153,6 +153,10 @@ pub struct KeyCueApp {
     selected: usize,
     scanning: bool,
     last_scrolled_sel: Option<usize>,
+    prev_sel_index: usize,
+    trail_from_rect: Option<egui::Rect>,
+    last_sel_rect: Option<egui::Rect>,
+    trail_started: Instant,
 }
 
 impl KeyCueApp {
@@ -199,6 +203,10 @@ impl KeyCueApp {
             selected: 0,
             scanning: false,
             last_scrolled_sel: None,
+            prev_sel_index: 0,
+            trail_from_rect: None,
+            last_sel_rect: None,
+            trail_started: Instant::now(),
         }
     }
 
@@ -231,6 +239,10 @@ impl KeyCueApp {
         self.completion_move_cursor_end = false;
         self.selected = 0;
         self.last_scrolled_sel = None;
+        self.prev_sel_index = 0;
+        self.trail_from_rect = None;
+        self.last_sel_rect = None;
+        self.trail_started = Instant::now();
         self.gen = self.gen.wrapping_add(1).max(1);
 
         let mut all_packs = self.builtin_packs.clone();
@@ -750,6 +762,20 @@ impl eframe::App for KeyCueApp {
                         let cell_w = ((content_w - (cols as f32 - 1.0) * gap_x) / cols as f32).max(120.0);
                         let mut clicked_exec: Option<(ShortcutItem, WindowContext)> = None;
 
+                        if self.selected != self.prev_sel_index {
+                            self.trail_from_rect = self.last_sel_rect;
+                            self.trail_started = Instant::now();
+                            self.prev_sel_index = self.selected;
+                        }
+                        const TRAIL_DURATION: f32 = 0.14;
+                        let trail_raw_t = (self.trail_started.elapsed().as_secs_f32() / TRAIL_DURATION).min(1.0);
+                        let trail_eased_t = 1.0 - (1.0 - trail_raw_t).powi(3);
+                        let trail_animating = trail_raw_t < 1.0 && self.trail_from_rect.is_some();
+                        if trail_animating {
+                            // Request repaint only during the brief movement animation (zero idle CPU afterwards).
+                            ctx.request_repaint_after(Duration::from_millis(16));
+                        }
+
                         egui::ScrollArea::vertical()
                             .id_salt("keycue_scroll")
                             .auto_shrink([false, false])
@@ -810,16 +836,54 @@ impl eframe::App for KeyCueApp {
                                                 let (rect, resp) =
                                                     ui.allocate_exact_size(egui::vec2(cell_w, row_h), Sense::click());
                                                 if is_sel {
+                                                    let draw_rect = match self.trail_from_rect.filter(|_| trail_animating) {
+                                                        Some(from) => Rect::from_min_max(
+                                                            egui::pos2(
+                                                                from.min.x + (rect.min.x - from.min.x) * trail_eased_t,
+                                                                from.min.y + (rect.min.y - from.min.y) * trail_eased_t,
+                                                            ),
+                                                            egui::pos2(
+                                                                from.max.x + (rect.max.x - from.max.x) * trail_eased_t,
+                                                                from.max.y + (rect.max.y - from.max.y) * trail_eased_t,
+                                                            ),
+                                                        ),
+                                                        None => rect,
+                                                    };
+                                                    if trail_animating {
+                                                        if let Some(from) = self.trail_from_rect {
+                                                            let band = Rect::from_min_max(
+                                                                egui::pos2(
+                                                                    draw_rect.min.x.min(from.min.x),
+                                                                    draw_rect.min.y.min(from.min.y),
+                                                                ),
+                                                                egui::pos2(
+                                                                    draw_rect.max.x.max(from.max.x),
+                                                                    draw_rect.max.y.max(from.max.y),
+                                                                ),
+                                                            )
+                                                            .shrink2(egui::vec2(1.5, 3.0));
+                                                            if band.is_positive() {
+                                                                let alpha = (32.0 * (1.0 - trail_raw_t)) as u8;
+                                                                ui.painter().rect(
+                                                                    band,
+                                                                    egui::CornerRadius::same(8),
+                                                                    Color32::from_rgba_unmultiplied(249, 115, 62, alpha),
+                                                                    Stroke::NONE,
+                                                                    StrokeKind::Inside,
+                                                                );
+                                                            }
+                                                        }
+                                                    }
                                                     ui.painter().rect(
-                                                        rect,
+                                                        draw_rect,
                                                         egui::CornerRadius::same(8),
                                                         theme::BG_ROW_SEL,
                                                         Stroke::new(1.0, theme::ACCENT_SOFT),
                                                         StrokeKind::Inside,
                                                     );
                                                     let bar = Rect::from_min_max(
-                                                        rect.min + egui::vec2(2.5, 6.0),
-                                                        egui::pos2(rect.min.x + 5.0, rect.max.y - 6.0),
+                                                        draw_rect.min + egui::vec2(2.5, 6.0),
+                                                        egui::pos2(draw_rect.min.x + 5.0, draw_rect.max.y - 6.0),
                                                     );
                                                     ui.painter().rect(
                                                         bar,
@@ -828,6 +892,7 @@ impl eframe::App for KeyCueApp {
                                                         Stroke::NONE,
                                                         StrokeKind::Inside,
                                                     );
+                                                    self.last_sel_rect = Some(draw_rect);
                                                 } else if resp.hovered() {
                                                     ui.painter().rect(
                                                         rect,
