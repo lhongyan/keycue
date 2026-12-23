@@ -84,17 +84,18 @@ fn run_cli_scan(args: &[String]) -> bool {
 
     rt.block_on(async {
         let t0 = Instant::now();
-        let atspi_client = match tokio::time::timeout(Duration::from_secs(5), AtspiClient::connect()).await {
-            Ok(Ok(c)) => Some(c),
-            Ok(Err(e)) => {
-                eprintln!("AT-SPI connect failed: {e}");
-                None
-            }
-            Err(_) => {
-                eprintln!("AT-SPI connect timeout");
-                None
-            }
-        };
+        let atspi_client =
+            match tokio::time::timeout(Duration::from_secs(5), AtspiClient::connect()).await {
+                Ok(Ok(c)) => Some(c),
+                Ok(Err(e)) => {
+                    eprintln!("AT-SPI connect failed: {e}");
+                    None
+                }
+                Err(_) => {
+                    eprintln!("AT-SPI connect timeout");
+                    None
+                }
+            };
         let connect_ms = t0.elapsed().as_millis();
 
         let t1 = Instant::now();
@@ -120,18 +121,35 @@ fn run_cli_scan(args: &[String]) -> bool {
             merged.len()
         );
         for (idx, it) in merged.iter().take(limit).enumerate() {
-            println!("{:3} [{}] {}    [{}]", idx + 1, it.group, it.title, it.shortcut);
+            println!(
+                "{:3} [{}] {}    [{}]",
+                idx + 1,
+                it.group,
+                it.title,
+                it.shortcut
+            );
         }
 
         if let Some(needle) = exec_title {
             let lower = needle.to_ascii_lowercase();
             let found = merged
                 .iter()
-                .find(|it| it.enabled && it.title.to_ascii_lowercase().contains(&lower) && !it.shortcut.is_empty())
-                .or_else(|| merged.iter().find(|it| it.enabled && it.title.to_ascii_lowercase().contains(&lower)));
+                .find(|it| {
+                    it.enabled
+                        && it.title.to_ascii_lowercase().contains(&lower)
+                        && !it.shortcut.is_empty()
+                })
+                .or_else(|| {
+                    merged
+                        .iter()
+                        .find(|it| it.enabled && it.title.to_ascii_lowercase().contains(&lower))
+                });
             match found {
                 Some(item) => {
-                    println!("EXECUTING: [{}] {} [{}]", item.group, item.title, item.shortcut);
+                    println!(
+                        "EXECUTING: [{}] {} [{}]",
+                        item.group, item.title, item.shortcut
+                    );
                     match exec::execute_item(atspi_client.as_ref(), item, &wctx).await {
                         Ok(()) => println!("EXEC OK"),
                         Err(e) => {

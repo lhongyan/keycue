@@ -16,8 +16,8 @@ impl Default for Config {
         Self {
             hotkey: "Alt+Shift+Space".to_string(),
             columns: 2,
-            window_width: 960.0,
-            window_height: 540.0,
+            window_width: 1100.0,
+            window_height: 640.0,
             show_unbound_items: false,
         }
     }

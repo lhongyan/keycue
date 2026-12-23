@@ -522,6 +522,81 @@ sleep 0.6
 MAP_FINAL_ERR=$(xwininfo -id "$POPUP_XID" | grep "Map State")
 echo "$MAP_FINAL_ERR" | grep -q "IsViewable" && { echo "FAIL: popup did not close on Esc after error notice"; exit 1; }
 
+echo "=== STEP 7: Favorites divider, usage count, exclude & restore persistence ==="
+rm -f "$HOME/.config/keycue/packs/failpack.json"
+FAV_JSON="$HOME/.local/share/keycue/favorites.json"
+
+xdotool windowfocus "$XID"
+"$KEYCUE_BIN" --toggle
+sleep 1.2
+xdotool windowfocus "$POPUP_XID"
+# Favorite the second item: moves to index 0 and draws a divider below favorites.
+xdotool key --clearmodifiers j
+sleep 0.25
+xdotool key --clearmodifiers f
+sleep 0.5
+
+python3 - "$FAV_JSON" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert len(d.get("favorites", [])) == 1, f"expected 1 favorite, got {d.get('favorites')}"
+assert len(d.get("usage", {})) >= 1, f"expected usage entries recorded from earlier executions, got {d.get('usage')}"
+PY
+
+eval $(xwininfo -id "$POPUP_XID" | awk '/Absolute upper-left X/{printf "WX=%s ", $4} /Absolute upper-left Y/{printf "WY=%s ", $4}')
+import -display "$DISPLAY" -window root "$WORK/fav_divider.png"
+python3 - "$WX" "$WY" "$WORK/fav_divider.png" <<'PY'
+import sys
+from PIL import Image
+wx, wy = int(sys.argv[1]), int(sys.argv[2])
+im = Image.open(sys.argv[3]).convert('RGB')
+found = False
+for y in range(wy + 60, wy + 150):
+    best = run = 0
+    for x in range(wx + 20, wx + 940):
+        r, g, b = im.getpixel((x, y))
+        if abs(r - 54) <= 6 and abs(g - 54) <= 6 and abs(b - 64) <= 6:
+            run += 1
+            best = max(best, run)
+        else:
+            run = 0
+    if best >= 700:
+        found = True
+        break
+assert found, "horizontal divider below favorites not found"
+PY
+echo "PASS: f favorited item to top section with horizontal divider and usage counts persisted"
+
+# Unfavorite again, then exclude second item and restore it from excluded view.
+xdotool key --clearmodifiers f
+sleep 0.3
+xdotool key --clearmodifiers j
+sleep 0.2
+xdotool key --clearmodifiers x
+sleep 0.4
+python3 - "$FAV_JSON" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert len(d.get("favorites", [])) == 0, d.get("favorites")
+assert len(d.get("excluded", [])) == 1, d.get("excluded")
+PY
+
+xdotool key --clearmodifiers shift+x
+sleep 0.4
+xdotool key --clearmodifiers x
+sleep 0.4
+python3 - "$FAV_JSON" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert len(d.get("excluded", [])) == 0, f"excluded item not restored: {d.get('excluded')}"
+PY
+echo "PASS: x excluded item (hidden from normal list), Shift+X view restored it"
+
+xdotool key --clearmodifiers Escape
+sleep 0.5
+MAP_FAV_END=$(xwininfo -id "$POPUP_XID" | grep "Map State")
+echo "$MAP_FAV_END" | grep -q "IsViewable" && { echo "FAIL: popup did not close after favorites test"; exit 1; }
+
 echo "=== ALL SANDBOX E2E TESTS PASSED ==="
 cp "$WORK/gui.log" /tmp/keycue_sandbox_gui.log 2>/dev/null || true
 exit 0

@@ -3,28 +3,46 @@ use crate::config::Config;
 use crate::exec;
 use crate::model::{ShortcutItem, WindowContext};
 use crate::packs::{self, merge_items};
+use crate::fav::{self, FavStore};
 use crate::search::{filter_items, move_index, ItemMeta};
 use crate::theme;
 use crate::x11;
 use eframe::egui;
-use egui::{Align, Color32, FontId, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, ViewportCommand};
+use egui::{
+    Align, Color32, FontId, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind,
+    TextEdit, ViewportCommand,
+};
 use raw_window_handle::HasWindowHandle;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use x11rb::protocol::xproto::ConnectionExt as _;
 use x11rb::wrapper::ConnectionExt as _;
 
 #[derive(Debug)]
 pub enum UiMsg {
-    Toggle { target: Option<WindowContext>, ts: u32 },
-    Results { gen: u64, items: Vec<ShortcutItem> },
-    ExecFailed { title: String, error: String },
+    Toggle {
+        target: Option<WindowContext>,
+        ts: u32,
+    },
+    Results {
+        gen: u64,
+        items: Vec<ShortcutItem>,
+    },
+    ExecFailed {
+        title: String,
+        error: String,
+    },
 }
 
 #[derive(Debug)]
 pub enum WorkMsg {
-    Scan { gen: u64, ctx: WindowContext },
-    Execute { item: ShortcutItem, ctx: WindowContext },
+    Scan {
+        gen: u64,
+        ctx: WindowContext,
+    },
+    Execute {
+        item: ShortcutItem,
+        ctx: WindowContext,
+    },
 }
 
 async fn connect_atspi_with_timeout() -> Option<AtspiClient> {
@@ -44,7 +62,11 @@ async fn connect_atspi_with_timeout() -> Option<AtspiClient> {
     }
 }
 
-pub fn run_worker(work_rx: mpsc::Receiver<WorkMsg>, ui_tx: mpsc::Sender<UiMsg>, egui_ctx: egui::Context) {
+pub fn run_worker(
+    work_rx: mpsc::Receiver<WorkMsg>,
+    ui_tx: mpsc::Sender<UiMsg>,
+    egui_ctx: egui::Context,
+) {
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -93,7 +115,12 @@ pub fn run_worker(work_rx: mpsc::Receiver<WorkMsg>, ui_tx: mpsc::Sender<UiMsg>, 
     }
 }
 
-pub fn run_hotkey_thread(config: Config, ui_tx: mpsc::Sender<UiMsg>, egui_ctx: egui::Context, self_pid: u32) {
+pub fn run_hotkey_thread(
+    config: Config,
+    ui_tx: mpsc::Sender<UiMsg>,
+    egui_ctx: egui::Context,
+    self_pid: u32,
+) {
     if !config.hotkey_enabled() {
         return;
     }
@@ -105,11 +132,18 @@ pub fn run_hotkey_thread(config: Config, ui_tx: mpsc::Sender<UiMsg>, egui_ctx: e
     }
 }
 
-fn hotkey_loop_once(config: &Config, ui_tx: &mpsc::Sender<UiMsg>, egui_ctx: &egui::Context, self_pid: u32) -> Result<(), String> {
+fn hotkey_loop_once(
+    config: &Config,
+    ui_tx: &mpsc::Sender<UiMsg>,
+    egui_ctx: &egui::Context,
+    self_pid: u32,
+) -> Result<(), String> {
     let (conn, screen_num) = x11::open_x11()?;
     let root = x11::root_window(&conn, screen_num);
-    let (keysym, mods) = x11::parse_hotkey_spec(&config.hotkey).map_err(|e| format!("hotkey parse: {e}"))?;
-    let keycode = x11::keysym_to_keycode(&conn, keysym).ok_or_else(|| "cannot map hotkey keysym to keycode".to_string())?;
+    let (keysym, mods) =
+        x11::parse_hotkey_spec(&config.hotkey).map_err(|e| format!("hotkey parse: {e}"))?;
+    let keycode = x11::keysym_to_keycode(&conn, keysym)
+        .ok_or_else(|| "cannot map hotkey keysym to keycode".to_string())?;
     x11::grab_key_with_locks(&conn, root, keycode, mods)?;
 
     let mut last_target: Option<WindowContext> = None;
@@ -168,10 +202,17 @@ pub struct KeyCueApp {
     last_query_snapshot: String,
     error_notice: Option<(String, Instant)>,
     error_reopened_popup: bool,
+    store: FavStore,
+    show_excluded: bool,
 }
 
 impl KeyCueApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, config: Config, ui_rx: mpsc::Receiver<UiMsg>, work_tx: mpsc::Sender<WorkMsg>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        config: Config,
+        ui_rx: mpsc::Receiver<UiMsg>,
+        work_tx: mpsc::Sender<WorkMsg>,
+    ) -> Self {
         theme::load_fonts(&cc.egui_ctx);
         // Match Qt/KDE 1:1 physical pixel sizing instead of winit's physical-DPI-derived scale.
         cc.egui_ctx.set_pixels_per_point(1.0);
@@ -221,6 +262,8 @@ impl KeyCueApp {
             last_query_snapshot: String::new(),
             error_notice: None,
             error_reopened_popup: false,
+            store: FavStore::load(),
+            show_excluded: false,
         }
     }
 
@@ -237,6 +280,7 @@ impl KeyCueApp {
         self.search_mode = false;
         self.completion_move_cursor_end = false;
         self.error_reopened_popup = false;
+        self.show_excluded = false;
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     }
 
@@ -254,6 +298,8 @@ impl KeyCueApp {
         self.last_query_snapshot.clear();
         self.error_notice = None;
         self.error_reopened_popup = false;
+        self.show_excluded = false;
+        self.store = FavStore::load();
         self.search_mode = false;
         self.completion_move_cursor_end = false;
         self.selected = 0;
@@ -276,10 +322,7 @@ impl KeyCueApp {
             ctx: target_ctx,
         });
 
-        ctx.set_pixels_per_point(1.0);
-        let (pos, size) = self.logical_geometry(ctx);
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+        self.apply_window_geometry(ctx);
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(ViewportCommand::Focus);
         ctx.request_repaint();
@@ -303,24 +346,36 @@ impl KeyCueApp {
     }
 
     fn logical_geometry(&self, ctx: &egui::Context) -> (egui::Pos2, egui::Vec2) {
-        let ppp = ctx.pixels_per_point().max(0.5);
-        let mut mon = ctx
-            .input(|i| i.viewport().monitor_size)
-            .map(|s| (s.x, s.y))
-            .unwrap_or((0.0, 0.0));
-        if mon.0 <= 0.0 || mon.1 <= 0.0 {
-            mon = (1920.0, 1080.0);
-            if let Some(conn) = &self.x11_conn {
-                if let Ok(geo) = conn.get_geometry(self.x11_root) {
-                    if let Ok(reply) = geo.reply() {
-                        mon = (reply.width as f32 / ppp, reply.height as f32 / ppp);
-                    }
-                }
-            }
-        }
+        ctx.set_pixels_per_point(1.0);
+        let ppp = ctx.pixels_per_point().max(0.25);
         let w = self.config.window_width.max(320.0);
         let h = self.config.window_height.max(240.0);
-        (theme::logical_center_pos(mon.0, mon.1, w, h), egui::vec2(w, h))
+        let (px, py) = self
+            .x11_conn
+            .as_ref()
+            .and_then(|conn| x11::cursor_monitor_rect(conn, self.x11_root))
+            .map(|(mx, my, mw, mh)| {
+                let p = theme::center_in_monitor(mx as f32, my as f32, mw as f32, mh as f32, w, h);
+                (p.x, p.y)
+            })
+            .unwrap_or_else(|| {
+                let mon = ctx
+                    .input(|i| i.viewport().monitor_size)
+                    .filter(|s| s.x > 0.0 && s.y > 0.0)
+                    .unwrap_or(egui::vec2(1920.0, 1080.0));
+                let p = theme::center_in_monitor(0.0, 0.0, mon.x, mon.y, w, h);
+                (p.x, p.y)
+            });
+
+        (egui::pos2(px / ppp, py / ppp), egui::vec2(w / ppp, h / ppp))
+    }
+
+    fn apply_window_geometry(&self, ctx: &egui::Context) {
+        let (pos, size) = self.logical_geometry(ctx);
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(size));
+        ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(size));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
     }
 
     fn handle_messages(&mut self, ctx: &egui::Context) {
@@ -343,11 +398,10 @@ impl KeyCueApp {
                     }
                 }
                 UiMsg::ExecFailed { title, error } => {
-                    self.error_notice = Some((format!("执行「{title}」失败：{error}"), Instant::now()));
+                    self.error_notice =
+                        Some((format!("执行「{title}」失败：{error}"), Instant::now()));
                     if !self.visible {
-                        let (pos, size) = self.logical_geometry(ctx);
-                        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
-                        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+                        self.apply_window_geometry(ctx);
                         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                         ctx.send_viewport_cmd(ViewportCommand::Focus);
                         self.visible = true;
@@ -363,7 +417,37 @@ impl KeyCueApp {
         }
     }
 
-    fn handle_keys(&mut self, ctx: &egui::Context, filtered: &[usize]) -> Option<(ShortcutItem, WindowContext)> {
+    fn current_scope(&self) -> String {
+        fav::scope_of(self.ctx_win.as_ref())
+    }
+
+    fn filtered_items(&self, show_unbound: bool) -> Vec<usize> {
+        let scope = self.current_scope();
+        let base = filter_items(
+            &self.items,
+            &self.metas,
+            &self.query,
+            show_unbound || self.show_excluded,
+        );
+        base.into_iter()
+            .filter(|&i| self.store.is_excluded(&scope, &self.items[i]) == self.show_excluded)
+            .collect()
+    }
+
+    fn visual_order_for(&self, filtered: &[usize]) -> Vec<usize> {
+        let base = theme::visual_order(&self.items, filtered);
+        if self.query.trim().is_empty() && !self.show_excluded {
+            fav::default_order(&self.items, &base, &self.current_scope(), &self.store)
+        } else {
+            base
+        }
+    }
+
+    fn handle_keys(
+        &mut self,
+        ctx: &egui::Context,
+        filtered: &[usize],
+    ) -> Option<(ShortcutItem, WindowContext)> {
         if !self.visible {
             return None;
         }
@@ -414,8 +498,9 @@ impl KeyCueApp {
                 return None;
             }
             if tab_complete {
-                let ranked = filter_items(&self.items, &self.metas, &self.query, self.config.show_unbound_items);
-                let cands = crate::search::completion_candidates(&self.items, &ranked, &self.query, 8);
+                let ranked = self.filtered_items(self.config.show_unbound_items);
+                let cands =
+                    crate::search::completion_candidates(&self.items, &ranked, &self.query, 8);
                 if let Some(first) = cands.first() {
                     self.query = first.clone();
                     self.last_query_snapshot = self.query.clone();
@@ -429,24 +514,49 @@ impl KeyCueApp {
             // Normal mode: no text input widget exists, so hjkl and / are pure navigation.
             let mut close_popup = false;
             let mut open_search = false;
+            let mut toggle_fav = false;
+            let mut toggle_exclude = false;
+            let mut toggle_excluded_view = false;
             ctx.input_mut(|i| {
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
                     close_popup = true;
                     return;
                 }
-                let p_up = i.consume_key(Modifiers::CTRL, Key::B) | i.consume_key(Modifiers::NONE, Key::PageUp);
-                let p_dn = i.consume_key(Modifiers::CTRL, Key::F) | i.consume_key(Modifiers::NONE, Key::PageDown);
+                if i.consume_key(Modifiers::SHIFT, Key::X) {
+                    toggle_excluded_view = true;
+                    return;
+                }
+                if i.consume_key(Modifiers::NONE, Key::X) {
+                    toggle_exclude = true;
+                    return;
+                }
+                if i.consume_key(Modifiers::NONE, Key::F) {
+                    toggle_fav = true;
+                    return;
+                }
+                let p_up = i.consume_key(Modifiers::CTRL, Key::B)
+                    | i.consume_key(Modifiers::NONE, Key::PageUp);
+                let p_dn = i.consume_key(Modifiers::CTRL, Key::F)
+                    | i.consume_key(Modifiers::NONE, Key::PageDown);
                 if p_up {
                     delta = Some(-page_step(cols));
                 } else if p_dn {
                     delta = Some(page_step(cols));
-                } else if i.consume_key(Modifiers::NONE, Key::H) | i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                } else if i.consume_key(Modifiers::NONE, Key::H)
+                    | i.consume_key(Modifiers::NONE, Key::ArrowLeft)
+                {
                     delta = Some(-1);
-                } else if i.consume_key(Modifiers::NONE, Key::L) | i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                } else if i.consume_key(Modifiers::NONE, Key::L)
+                    | i.consume_key(Modifiers::NONE, Key::ArrowRight)
+                {
                     delta = Some(1);
-                } else if i.consume_key(Modifiers::NONE, Key::K) | i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                } else if i.consume_key(Modifiers::NONE, Key::K)
+                    | i.consume_key(Modifiers::NONE, Key::ArrowUp)
+                {
                     delta = Some(-(cols as isize));
-                } else if i.consume_key(Modifiers::NONE, Key::J) | i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                } else if i.consume_key(Modifiers::NONE, Key::J)
+                    | i.consume_key(Modifiers::NONE, Key::ArrowDown)
+                {
                     delta = Some(cols as isize);
                 } else if i.consume_key(Modifiers::SHIFT, Key::Tab) {
                     delta = Some(-1);
@@ -483,6 +593,40 @@ impl KeyCueApp {
                 ctx.request_repaint();
                 return None;
             }
+            if toggle_excluded_view {
+                self.show_excluded = !self.show_excluded;
+                self.query.clear();
+                self.last_query_snapshot.clear();
+                self.selected = 0;
+                self.last_scrolled_sel = None;
+                self.trail_from_rect = None;
+                ctx.request_repaint();
+                return None;
+            }
+            if toggle_fav || toggle_exclude {
+                if let Some(&item_idx) = filtered.get(self.selected) {
+                    let item = self.items[item_idx].clone();
+                    let scope = self.current_scope();
+                    if toggle_fav {
+                        self.store.toggle_fav(&scope, &item);
+                    } else {
+                        self.store.toggle_excluded(&scope, &item);
+                    }
+                    self.store.save();
+                    self.trail_from_rect = None;
+                    self.last_scrolled_sel = None;
+                    if toggle_fav {
+                        let show_unbound = self.config.show_unbound_items;
+                        let f_now = self.filtered_items(show_unbound);
+                        let o_now = self.visual_order_for(&f_now);
+                        if let Some(pos) = o_now.iter().position(|&i| i == item_idx) {
+                            self.selected = pos;
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                return None;
+            }
         }
 
         if let Some(d) = delta {
@@ -506,14 +650,193 @@ impl KeyCueApp {
         None
     }
 
-    fn request_execute(&self, item: ShortcutItem, wctx: WindowContext) {
+    fn request_execute(&mut self, item: ShortcutItem, wctx: WindowContext) {
+        self.store.record_use(&self.current_scope(), &item, fav::now_secs());
+        self.store.save();
         let _ = self.work_tx.send(WorkMsg::Execute { item, ctx: wctx });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_grid_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        section: &[usize],
+        start_v_idx: usize,
+        cols: usize,
+        cell_w: f32,
+        row_h: f32,
+        gap_x: f32,
+        gap_y: f32,
+        content_w: f32,
+        trail_raw_t: f32,
+        trail_eased_t: f32,
+        trail_animating: bool,
+        clicked_exec: &mut Option<(ShortcutItem, WindowContext)>,
+    ) {
+        let ctx = ui.ctx().clone();
+        for (local_row, row) in section.chunks(cols).enumerate() {
+            let row_v_start = start_v_idx + local_row * cols;
+            let row_rect = Rect::from_min_size(ui.cursor().min, egui::vec2(content_w, row_h + gap_y));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap_x;
+                for (col_no, &item_idx) in row.iter().enumerate() {
+                    let v_idx = row_v_start + col_no;
+                    let item = self.items[item_idx].clone();
+                    let is_sel = v_idx == self.selected;
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(cell_w, row_h), Sense::click());
+                    if is_sel {
+                        let draw_rect = match self.trail_from_rect.filter(|_| trail_animating) {
+                            Some(from) => Rect::from_min_max(
+                                egui::pos2(
+                                    from.min.x + (rect.min.x - from.min.x) * trail_eased_t,
+                                    from.min.y + (rect.min.y - from.min.y) * trail_eased_t,
+                                ),
+                                egui::pos2(
+                                    from.max.x + (rect.max.x - from.max.x) * trail_eased_t,
+                                    from.max.y + (rect.max.y - from.max.y) * trail_eased_t,
+                                ),
+                            ),
+                            None => rect,
+                        };
+                        if trail_animating {
+                            if let Some(from) = self.trail_from_rect {
+                                let band = Rect::from_min_max(
+                                    egui::pos2(
+                                        draw_rect.min.x.min(from.min.x),
+                                        draw_rect.min.y.min(from.min.y),
+                                    ),
+                                    egui::pos2(
+                                        draw_rect.max.x.max(from.max.x),
+                                        draw_rect.max.y.max(from.max.y),
+                                    ),
+                                )
+                                .shrink2(egui::vec2(1.5, 3.0));
+                                if band.is_positive() {
+                                    let alpha = (32.0 * (1.0 - trail_raw_t)) as u8;
+                                    ui.painter().rect(
+                                        band,
+                                        egui::CornerRadius::same(8),
+                                        Color32::from_rgba_unmultiplied(249, 115, 62, alpha),
+                                        Stroke::NONE,
+                                        StrokeKind::Inside,
+                                    );
+                                }
+                            }
+                        }
+                        ui.painter().rect(
+                            draw_rect,
+                            egui::CornerRadius::same(8),
+                            theme::BG_ROW_SEL,
+                            Stroke::new(1.0, theme::ACCENT_SOFT),
+                            StrokeKind::Inside,
+                        );
+                        let bar = Rect::from_min_max(
+                            draw_rect.min + egui::vec2(2.5, 6.0),
+                            egui::pos2(draw_rect.min.x + 5.0, draw_rect.max.y - 6.0),
+                        );
+                        ui.painter().rect(
+                            bar,
+                            egui::CornerRadius::same(2),
+                            theme::ACCENT,
+                            Stroke::NONE,
+                            StrokeKind::Inside,
+                        );
+                        self.last_sel_rect = Some(draw_rect);
+                    } else if resp.hovered() {
+                        ui.painter().rect(
+                            rect,
+                            egui::CornerRadius::same(8),
+                            theme::BG_ROW,
+                            Stroke::new(1.0, theme::BORDER_PANEL),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    if resp.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+
+                    let keycaps_w = if item.shortcut.is_empty() {
+                        0.0
+                    } else {
+                        measure_keycaps(ui, &item.shortcut)
+                    };
+                    let left_pad = 10.0;
+                    let title_max_w = (cell_w
+                        - left_pad
+                        - 10.0
+                        - if keycaps_w > 0.0 { keycaps_w + 10.0 } else { 0.0 })
+                        .max(20.0);
+                    let font = theme::font_regular(14.0);
+                    let title_color = if !item.enabled {
+                        theme::TEXT_DISABLED
+                    } else if is_sel {
+                        Color32::WHITE
+                    } else {
+                        theme::TEXT_PRIMARY
+                    };
+                    let title_str = theme::ellipsize_with(&item.title, title_max_w, |s| {
+                        ui.painter()
+                            .layout_no_wrap(s.to_string(), font.clone(), theme::TEXT_PRIMARY)
+                            .size()
+                            .x
+                    });
+                    let searching = !self.query.trim().is_empty();
+                    let (hl_indices, sc_hit) = if searching {
+                        crate::search::match_highlights(&title_str, &item.shortcut, &self.query)
+                    } else {
+                        (Vec::new(), false)
+                    };
+                    if keycaps_w > 0.0 {
+                        paint_keycaps_right(
+                            ui,
+                            rect.max.x - 11.0,
+                            rect.center().y,
+                            &item.shortcut,
+                            is_sel,
+                            sc_hit,
+                        );
+                    }
+                    let hl_color = theme::ACCENT;
+                    let galley = if hl_indices.is_empty() {
+                        ui.painter().layout_no_wrap(title_str, font, title_color)
+                    } else {
+                        let job = title_layout_job(&title_str, font, title_color, hl_color, &hl_indices);
+                        ui.painter().layout_job(job)
+                    };
+                    ui.painter().galley(
+                        egui::pos2(
+                            rect.min.x + left_pad,
+                            rect.center().y - galley.size().y / 2.0,
+                        ),
+                        galley,
+                        title_color,
+                    );
+
+                    if resp.clicked() {
+                        if let Some(wctx) = self.ctx_win.clone() {
+                            *clicked_exec = Some((item.clone(), wctx));
+                        }
+                    }
+                }
+            });
+            if row_v_start <= self.selected
+                && self.selected < row_v_start + cols
+                && self.last_scrolled_sel != Some(self.selected)
+            {
+                ui.scroll_to_rect_animation(
+                    row_rect,
+                    None,
+                    egui::style::ScrollAnimation::none(),
+                );
+                self.last_scrolled_sel = Some(self.selected);
+            }
+        }
     }
 }
 
 fn measure_keycaps(ui: &egui::Ui, shortcut: &str) -> f32 {
-    let font = theme::font_key(11.0);
-    let h = 20.0;
+    let font = theme::font_key(12.0);
+    let h = 22.0;
     let p = ui.painter().clone();
     let mut total_w = 0.0;
     for (ci, keys) in theme::split_keycaps(shortcut).iter().enumerate() {
@@ -529,7 +852,7 @@ fn measure_keycaps(ui: &egui::Ui, shortcut: &str) -> f32 {
                 .layout_no_wrap(label.to_string(), font.clone(), theme::KEY_TEXT)
                 .size()
                 .x;
-            total_w += (tw + 12.0).max(h * 0.95);
+            total_w += (tw + 14.0).max(h * 0.95);
         }
     }
     total_w
@@ -552,7 +875,15 @@ fn title_layout_job(
         if cur_hl != Some(is_hl) {
             if let Some(prev) = cur_hl {
                 let col = if prev { hl_color } else { base_color };
-                job.append(&cur, 0.0, egui::TextFormat { font_id: font.clone(), color: col, ..Default::default() });
+                job.append(
+                    &cur,
+                    0.0,
+                    egui::TextFormat {
+                        font_id: font.clone(),
+                        color: col,
+                        ..Default::default()
+                    },
+                );
                 cur.clear();
             }
             cur_hl = Some(is_hl);
@@ -561,14 +892,29 @@ fn title_layout_job(
     }
     if let Some(prev) = cur_hl {
         let col = if prev { hl_color } else { base_color };
-        job.append(&cur, 0.0, egui::TextFormat { font_id: font.clone(), color: col, ..Default::default() });
+        job.append(
+            &cur,
+            0.0,
+            egui::TextFormat {
+                font_id: font.clone(),
+                color: col,
+                ..Default::default()
+            },
+        );
     }
     job
 }
 
-fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &str, is_sel: bool, accented: bool) -> f32 {
-    let font = theme::font_key(11.0);
-    let h = 20.0;
+fn paint_keycaps_right(
+    ui: &egui::Ui,
+    right_x: f32,
+    center_y: f32,
+    shortcut: &str,
+    is_sel: bool,
+    accented: bool,
+) -> f32 {
+    let font = theme::font_key(12.0);
+    let h = 22.0;
     let chords = theme::split_keycaps(shortcut);
     if chords.is_empty() {
         return 0.0;
@@ -580,7 +926,7 @@ fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &st
             .layout_no_wrap(label.to_string(), font.clone(), theme::KEY_TEXT)
             .size()
             .x;
-        (tw + 12.0).max(h * 0.95)
+        (tw + 14.0).max(h * 0.95)
     };
 
     let total_w = measure_keycaps(ui, shortcut);
@@ -589,9 +935,16 @@ fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &st
     let top = center_y - h / 2.0;
     for (ci, keys) in chords.iter().enumerate() {
         if ci > 0 {
-            let sep = p.layout_no_wrap("›".to_string(), theme::font_regular(11.0), theme::TEXT_MUTED);
+            let sep = p.layout_no_wrap(
+                "›".to_string(),
+                theme::font_regular(12.0),
+                theme::TEXT_MUTED,
+            );
             p.galley(
-                egui::pos2(x + (11.0 - sep.size().x) / 2.0, top + (h - sep.size().y) / 2.0 - 0.5),
+                egui::pos2(
+                    x + (11.0 - sep.size().x) / 2.0,
+                    top + (h - sep.size().y) / 2.0 - 0.5,
+                ),
                 sep,
                 theme::TEXT_MUTED,
             );
@@ -603,7 +956,11 @@ fn paint_keycaps_right(ui: &egui::Ui, right_x: f32, center_y: f32, shortcut: &st
             }
             let label = theme::key_label(k);
             let w = key_w(label);
-            let txt_col = if accented { theme::ACCENT } else { theme::KEY_TEXT };
+            let txt_col = if accented {
+                theme::ACCENT
+            } else {
+                theme::KEY_TEXT
+            };
             let border_col = if accented {
                 theme::ACCENT_SOFT
             } else if is_sel {
@@ -724,8 +1081,8 @@ impl eframe::App for KeyCueApp {
                 self.last_query_snapshot = self.query.clone();
             }
             let show_unbound = self.config.show_unbound_items;
-            let filtered_now = filter_items(&self.items, &self.metas, &self.query, show_unbound);
-            let (order, _) = theme::visual_order(&self.items, &filtered_now);
+            let filtered_now = self.filtered_items(show_unbound);
+            let order = self.visual_order_for(&filtered_now);
             if self.selected >= order.len() {
                 self.selected = order.len().saturating_sub(1);
             }
@@ -767,6 +1124,9 @@ impl eframe::App for KeyCueApp {
                     .show(ui, |ui| {
                         ui.set_min_size(egui::vec2(avail_w - 36.0, avail_h - 26.0));
 
+                        let cur_filtered = self.filtered_items(show_unbound);
+                        let order_now = self.visual_order_for(&cur_filtered);
+
                         // Header row: app name + window title on the left, status on the right.
                         ui.horizontal(|ui| {
                             let (app_label, win_title) = self
@@ -784,36 +1144,36 @@ impl eframe::App for KeyCueApp {
                                 })
                                 .unwrap_or_else(|| ("当前应用".to_string(), String::new()));
 
-                            ui.label(RichText::new(app_label).font(theme::font_bold(15.0)).color(theme::TEXT_PRIMARY));
+                            ui.label(RichText::new(app_label).font(theme::font_bold(16.5)).color(theme::TEXT_PRIMARY));
                             if !win_title.is_empty() {
                                 ui.add_space(6.0);
                                 ui.add(egui::Label::new(
-                                    RichText::new(win_title).font(theme::font_regular(11.5)).color(theme::TEXT_MUTED),
+                                    RichText::new(win_title).font(theme::font_regular(12.5)).color(theme::TEXT_MUTED),
                                 ).truncate());
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if self.search_mode {
-                                    ui.label(RichText::new("搜索中 · Esc 返回").font(theme::font_regular(11.0)).color(theme::ACCENT));
+                                if self.show_excluded {
+                                    ui.label(RichText::new("已排除列表 · 按 x 恢复 · Shift+X 返回").font(theme::font_regular(12.0)).color(theme::ACCENT));
+                                } else if self.search_mode {
+                                    ui.label(RichText::new("搜索中 · Esc 返回").font(theme::font_regular(12.0)).color(theme::ACCENT));
                                 } else {
                                     let state_txt = if self.scanning {
                                         "正在读取菜单…".to_string()
                                     } else {
-                                        format!("按 : 搜索  ·  共 {} 项", self.items.len())
+                                        format!("f 收藏  x 排除  : 搜索  ·  共 {} 项", cur_filtered.len())
                                     };
-                                    ui.label(RichText::new(state_txt).font(theme::font_regular(11.0)).color(theme::TEXT_MUTED));
+                                    ui.label(RichText::new(state_txt).font(theme::font_regular(12.0)).color(theme::TEXT_MUTED));
                                 }
                             });
                         });
 
-                        let cur_filtered = filter_items(&self.items, &self.metas, &self.query, show_unbound);
-                        let (order_now, groups_now) = theme::visual_order(&self.items, &cur_filtered);
 
                         ui.add_space(8.0);
                         let cols = self.config.columns.max(1);
                         let content_w = ui.available_width();
                         let gap_x = 8.0;
                         let gap_y = 3.0;
-                        let row_h = 30.0;
+                        let row_h = 34.0;
                         let cell_w = ((content_w - (cols as f32 - 1.0) * gap_x) / cols as f32).max(120.0);
                         let mut clicked_exec: Option<(ShortcutItem, WindowContext)> = None;
 
@@ -834,205 +1194,90 @@ impl eframe::App for KeyCueApp {
                         egui::ScrollArea::vertical()
                             .id_salt("keycue_scroll")
                             .auto_shrink([false, false])
-                            .max_height((ui.available_height() - 44.0).max(80.0))
+                            .max_height((ui.available_height() - 50.0).max(80.0))
                             .show(ui, |ui| {
                                 ui.set_width(content_w);
                                 if cur_filtered.is_empty() {
                                     ui.add_space(36.0);
                                     ui.vertical_centered(|ui| {
+                                        let empty_title = if self.show_excluded {
+                                            "当前没有已排除的快捷键"
+                                        } else {
+                                            "没有匹配的快捷键"
+                                        };
+                                        let empty_hint = if self.show_excluded {
+                                            "在正常列表选中一项按 x 即可排除"
+                                        } else {
+                                            "换个关键词试试，支持拼音首字母（如 xjc）或快捷键组合"
+                                        };
                                         ui.label(
-                                            RichText::new("没有匹配的快捷键")
-                                                .font(theme::font_bold(13.0))
+                                            RichText::new(empty_title)
+                                                .font(theme::font_bold(14.0))
                                                 .color(theme::TEXT_SECONDARY),
                                         );
                                         ui.add_space(5.0);
                                         ui.label(
-                                            RichText::new("换个关键词试试，支持拼音首字母（如 xjc）或快捷键组合")
-                                                .font(theme::font_regular(11.5))
+                                            RichText::new(empty_hint)
+                                                .font(theme::font_regular(12.5))
                                                 .color(theme::TEXT_MUTED),
                                         );
                                     });
                                     return;
                                 }
 
-                                for (gi, (g_name, positions)) in groups_now.iter().enumerate() {
-                                    ui.add_space(if gi == 0 { 0.0 } else { 10.0 });
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 7.0;
-                                        let (bar_r, _) = ui.allocate_exact_size(egui::vec2(3.0, 12.0), Sense::hover());
-                                        ui.painter().rect(
-                                            bar_r,
-                                            egui::CornerRadius::same(2),
-                                            theme::ACCENT,
-                                            Stroke::NONE,
-                                            StrokeKind::Inside,
-                                        );
-                                        ui.label(
-                                            RichText::new(g_name)
-                                                .font(theme::font_bold(11.5))
-                                                .color(theme::TEXT_SECONDARY),
-                                        );
-                                        ui.label(
-                                            RichText::new(format!("{}", positions.len()))
-                                                .font(theme::font_regular(10.5))
-                                                .color(theme::TEXT_MUTED),
-                                        );
-                                    });
-                                    ui.add_space(3.0);
-
-                                    for row in positions.chunks(cols) {
-                                        let row_rect = Rect::from_min_size(ui.cursor().min, egui::vec2(cell_w, row_h + gap_y));
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = gap_x;
-                                            for &v_idx in row {
-                                                let item_idx = order_now[v_idx];
-                                                let item = self.items[item_idx].clone();
-                                                let is_sel = v_idx == self.selected;
-                                                let (rect, resp) =
-                                                    ui.allocate_exact_size(egui::vec2(cell_w, row_h), Sense::click());
-                                                if is_sel {
-                                                    let draw_rect = match self.trail_from_rect.filter(|_| trail_animating) {
-                                                        Some(from) => Rect::from_min_max(
-                                                            egui::pos2(
-                                                                from.min.x + (rect.min.x - from.min.x) * trail_eased_t,
-                                                                from.min.y + (rect.min.y - from.min.y) * trail_eased_t,
-                                                            ),
-                                                            egui::pos2(
-                                                                from.max.x + (rect.max.x - from.max.x) * trail_eased_t,
-                                                                from.max.y + (rect.max.y - from.max.y) * trail_eased_t,
-                                                            ),
-                                                        ),
-                                                        None => rect,
-                                                    };
-                                                    if trail_animating {
-                                                        if let Some(from) = self.trail_from_rect {
-                                                            let band = Rect::from_min_max(
-                                                                egui::pos2(
-                                                                    draw_rect.min.x.min(from.min.x),
-                                                                    draw_rect.min.y.min(from.min.y),
-                                                                ),
-                                                                egui::pos2(
-                                                                    draw_rect.max.x.max(from.max.x),
-                                                                    draw_rect.max.y.max(from.max.y),
-                                                                ),
-                                                            )
-                                                            .shrink2(egui::vec2(1.5, 3.0));
-                                                            if band.is_positive() {
-                                                                let alpha = (32.0 * (1.0 - trail_raw_t)) as u8;
-                                                                ui.painter().rect(
-                                                                    band,
-                                                                    egui::CornerRadius::same(8),
-                                                                    Color32::from_rgba_unmultiplied(249, 115, 62, alpha),
-                                                                    Stroke::NONE,
-                                                                    StrokeKind::Inside,
-                                                                );
-                                                            }
-                                                        }
-                                                    }
-                                                    ui.painter().rect(
-                                                        draw_rect,
-                                                        egui::CornerRadius::same(8),
-                                                        theme::BG_ROW_SEL,
-                                                        Stroke::new(1.0, theme::ACCENT_SOFT),
-                                                        StrokeKind::Inside,
-                                                    );
-                                                    let bar = Rect::from_min_max(
-                                                        draw_rect.min + egui::vec2(2.5, 6.0),
-                                                        egui::pos2(draw_rect.min.x + 5.0, draw_rect.max.y - 6.0),
-                                                    );
-                                                    ui.painter().rect(
-                                                        bar,
-                                                        egui::CornerRadius::same(2),
-                                                        theme::ACCENT,
-                                                        Stroke::NONE,
-                                                        StrokeKind::Inside,
-                                                    );
-                                                    self.last_sel_rect = Some(draw_rect);
-                                                } else if resp.hovered() {
-                                                    ui.painter().rect(
-                                                        rect,
-                                                        egui::CornerRadius::same(8),
-                                                        theme::BG_ROW,
-                                                        Stroke::new(1.0, theme::BORDER_PANEL),
-                                                        StrokeKind::Inside,
-                                                    );
-                                                }
-                                                if resp.hovered() {
-                                                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                                }
-
-                                                let keycaps_w = if item.shortcut.is_empty() {
-                                                    0.0
-                                                } else {
-                                                    measure_keycaps(ui, &item.shortcut)
-                                                };
-                                                let left_pad = 10.0;
-                                                let title_max_w =
-                                                    (cell_w - left_pad - 10.0 - if keycaps_w > 0.0 { keycaps_w + 10.0 } else { 0.0 })
-                                                        .max(20.0);
-                                                let font = theme::font_regular(12.5);
-                                                let title_color = if !item.enabled {
-                                                    theme::TEXT_DISABLED
-                                                } else if is_sel {
-                                                    Color32::WHITE
-                                                } else {
-                                                    theme::TEXT_PRIMARY
-                                                };
-                                                let title_str = theme::ellipsize_with(&item.title, title_max_w, |s| {
-                                                    ui.painter()
-                                                        .layout_no_wrap(s.to_string(), font.clone(), theme::TEXT_PRIMARY)
-                                                        .size()
-                                                        .x
-                                                });
-                                                let searching = !self.query.trim().is_empty();
-                                                let (hl_indices, sc_hit) = if searching {
-                                                    crate::search::match_highlights(&title_str, &item.shortcut, &self.query)
-                                                } else {
-                                                    (Vec::new(), false)
-                                                };
-                                                if keycaps_w > 0.0 {
-                                                    paint_keycaps_right(
-                                                        ui,
-                                                        rect.max.x - 11.0,
-                                                        rect.center().y,
-                                                        &item.shortcut,
-                                                        is_sel,
-                                                        sc_hit,
-                                                    );
-                                                }
-                                                let hl_color = theme::ACCENT;
-                                                let galley = if hl_indices.is_empty() {
-                                                    ui.painter().layout_no_wrap(title_str, font, title_color)
-                                                } else {
-                                                    let job = title_layout_job(&title_str, font, title_color, hl_color, &hl_indices);
-                                                    ui.painter().layout_job(job)
-                                                };
-                                                ui.painter().galley(
-                                                    egui::pos2(
-                                                        rect.min.x + left_pad,
-                                                        rect.center().y - galley.size().y / 2.0,
-                                                    ),
-                                                    galley,
-                                                    title_color,
-                                                );
-
-                                                if resp.clicked() {
-                                                    if let Some(wctx) = self.ctx_win.clone() {
-                                                        clicked_exec = Some((item.clone(), wctx));
-                                                    }
-                                                }
-                                            }
-                                        });
-                                        if row.contains(&self.selected) && self.last_scrolled_sel != Some(self.selected) {
-                                            ui.scroll_to_rect_animation(
-                                                row_rect,
-                                                None,
-                                                egui::style::ScrollAnimation::none(),
-                                            );
-                                            self.last_scrolled_sel = Some(self.selected);
-                                        }
-                                    }
+                                let scope = self.current_scope();
+                                let fav_prefix = if self.query.trim().is_empty() && !self.show_excluded {
+                                    order_now
+                                        .iter()
+                                        .take_while(|&&i| self.store.is_fav(&scope, &self.items[i]))
+                                        .count()
+                                } else {
+                                    0
+                                };
+                                self.render_grid_rows(
+                                    ui,
+                                    &order_now[..fav_prefix],
+                                    0,
+                                    cols,
+                                    cell_w,
+                                    row_h,
+                                    gap_x,
+                                    gap_y,
+                                    content_w,
+                                    trail_raw_t,
+                                    trail_eased_t,
+                                    trail_animating,
+                                    &mut clicked_exec,
+                                );
+                                if fav_prefix > 0 && fav_prefix < order_now.len() {
+                                    ui.add_space(5.0);
+                                    let line_y = ui.cursor().top();
+                                    let left = ui.cursor().left();
+                                    ui.painter().rect_filled(
+                                        Rect::from_min_size(
+                                            egui::pos2(left, line_y.round()),
+                                            egui::vec2(content_w, 1.0),
+                                        ),
+                                        0.0,
+                                        theme::BORDER_PANEL,
+                                    );
+                                    ui.add_space(5.0);
                                 }
+                                self.render_grid_rows(
+                                    ui,
+                                    &order_now[fav_prefix..],
+                                    fav_prefix,
+                                    cols,
+                                    cell_w,
+                                    row_h,
+                                    gap_x,
+                                    gap_y,
+                                    content_w,
+                                    trail_raw_t,
+                                    trail_eased_t,
+                                    trail_animating,
+                                    &mut clicked_exec,
+                                );
                             });
 
                         if let Some((item, wctx)) = clicked_exec {
@@ -1052,23 +1297,23 @@ impl eframe::App for KeyCueApp {
                             // Paint prompt and hint galley centered on TextEdit's exact galley line so baselines match.
                             let cands = crate::search::completion_candidates(&self.items, &cur_filtered, &self.query, 8);
                             let hint_text = cands.first().map(|cand| {
-                                let short = theme::ellipsize_with(cand, 170.0, |s| {
+                                let short = theme::ellipsize_with(cand, 220.0, |s| {
                                     ui.painter()
-                                        .layout_no_wrap(s.to_string(), theme::font_regular(11.0), theme::TEXT_MUTED)
+                                        .layout_no_wrap(s.to_string(), theme::font_regular(12.0), theme::TEXT_MUTED)
                                         .size()
                                         .x
                                 });
                                 format!("[Tab → {short}]")
                             });
-                            let prompt_font = theme::font_regular(12.5);
-                            let hint_font = theme::font_regular(11.0);
+                            let prompt_font = theme::font_regular(14.0);
+                            let hint_font = theme::font_regular(12.0);
                             let hint_galley = hint_text
                                 .map(|s| ui.painter().layout_no_wrap(s, hint_font, theme::TEXT_MUTED));
                             let hint_w = hint_galley.as_ref().map(|g| g.size().x).unwrap_or(0.0);
 
                             let colon_galley = ui.painter().layout_no_wrap(
                                 ":".to_string(),
-                                theme::font_bold(13.5),
+                                theme::font_bold(15.0),
                                 theme::ACCENT,
                             );
                             let colon_w = colon_galley.size().x;
@@ -1082,7 +1327,7 @@ impl eframe::App for KeyCueApp {
                                 .x;
 
                             let avail_w = ui.available_width();
-                            let (row_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, 24.0), Sense::hover());
+                            let (row_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, 28.0), Sense::hover());
                             let edit_left = row_rect.min.x + colon_w + colon_gap;
                             let max_edit_w = (row_rect.max.x - edit_left - hint_w - hint_gap).max(28.0);
                             let edit_w = (q_width + 20.0).clamp(28.0, max_edit_w);
@@ -1145,10 +1390,10 @@ impl eframe::App for KeyCueApp {
                         {
                             // Show transient execution error in the reserved command-line row (auto-clears in 4s).
                             let (slot_rect, _) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), 24.0),
+                                egui::vec2(ui.available_width(), 28.0),
                                 Sense::hover(),
                             );
-                            let font = theme::font_regular(11.5);
+                            let font = theme::font_regular(13.0);
                             let max_w = (slot_rect.width() - 4.0).max(20.0);
                             let text = theme::ellipsize_with(msg, max_w, |s| {
                                 ui.painter()
@@ -1165,7 +1410,7 @@ impl eframe::App for KeyCueApp {
                         } else {
                             // Reserve the fixed command-line row slot below the separator in normal mode
                             // so the line and grid height never shift when toggling ':' input.
-                            ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::hover());
+                            ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::hover());
                         }
                     });
             });

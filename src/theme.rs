@@ -56,20 +56,37 @@ pub fn load_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
 
     let cjk_regular = read_first(&[
-        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".to_string(), 2),
-        ("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf".to_string(), 0),
-        ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc".to_string(), 0),
+        (
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".to_string(),
+            2,
+        ),
+        (
+            "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf".to_string(),
+            0,
+        ),
+        (
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc".to_string(),
+            0,
+        ),
     ]);
     let cjk_bold = read_first(&[
-        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc".to_string(), 2),
-        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".to_string(), 2),
+        (
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc".to_string(),
+            2,
+        ),
+        (
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".to_string(),
+            2,
+        ),
     ]);
 
     let mut has_cjk = false;
     if let Some((bytes, index)) = cjk_regular {
         let mut fd = egui::FontData::from_owned(bytes);
         fd.index = index;
-        fonts.font_data.insert("cjk_regular".to_string(), Arc::new(fd));
+        fonts
+            .font_data
+            .insert("cjk_regular".to_string(), Arc::new(fd));
         has_cjk = true;
     }
     if let Some((bytes, index)) = cjk_bold {
@@ -83,8 +100,14 @@ pub fn load_fonts(ctx: &egui::Context) {
     let inter_reg = read_first(&[
         (home_sub(".local/share/fonts/Inter_18pt-Regular.ttf"), 0),
         (home_sub(".local/share/fonts/Inter-Regular.ttf"), 0),
-        (home_sub(".local/share/fonts/Inter-VariableFont_opsz,wght.ttf"), 0),
-        ("/usr/share/fonts/truetype/inter/Inter-Regular.ttf".to_string(), 0),
+        (
+            home_sub(".local/share/fonts/Inter-VariableFont_opsz,wght.ttf"),
+            0,
+        ),
+        (
+            "/usr/share/fonts/truetype/inter/Inter-Regular.ttf".to_string(),
+            0,
+        ),
     ]);
     let inter_semi = read_first(&[
         (home_sub(".local/share/fonts/Inter_18pt-SemiBold.ttf"), 0),
@@ -96,7 +119,10 @@ pub fn load_fonts(ctx: &egui::Context) {
     let mut bold_list: Vec<String> = Vec::new();
 
     if let Some((bytes, _)) = inter_reg {
-        fonts.font_data.insert("inter".to_string(), Arc::new(egui::FontData::from_owned(bytes)));
+        fonts.font_data.insert(
+            "inter".to_string(),
+            Arc::new(egui::FontData::from_owned(bytes)),
+        );
         prop_list.push("inter".to_string());
     }
     if has_cjk {
@@ -107,9 +133,10 @@ pub fn load_fonts(ctx: &egui::Context) {
     }
 
     if let Some((bytes, _)) = inter_semi {
-        fonts
-            .font_data
-            .insert("inter-semibold".to_string(), Arc::new(egui::FontData::from_owned(bytes)));
+        fonts.font_data.insert(
+            "inter-semibold".to_string(),
+            Arc::new(egui::FontData::from_owned(bytes)),
+        );
         bold_list.push("inter-semibold".to_string());
     } else if !prop_list.is_empty() && prop_list[0] == "inter" {
         bold_list.push("inter".to_string());
@@ -121,15 +148,22 @@ pub fn load_fonts(ctx: &egui::Context) {
     }
 
     let jb_mono = read_first(&[
-        (home_sub(".local/share/fonts/JetBrainsMono/JetBrainsMono-Medium.ttf"), 0),
+        (
+            home_sub(".local/share/fonts/JetBrainsMono/JetBrainsMono-Medium.ttf"),
+            0,
+        ),
         (home_sub(".local/share/fonts/JetBrainsMono-Medium.ttf"), 0),
-        ("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Medium.ttf".to_string(), 0),
+        (
+            "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Medium.ttf".to_string(),
+            0,
+        ),
     ]);
     let mut mono_list: Vec<String> = Vec::new();
     if let Some((bytes, _)) = jb_mono {
-        fonts
-            .font_data
-            .insert("jetbrains-mono".to_string(), Arc::new(egui::FontData::from_owned(bytes)));
+        fonts.font_data.insert(
+            "jetbrains-mono".to_string(),
+            Arc::new(egui::FontData::from_owned(bytes)),
+        );
         mono_list.push("jetbrains-mono".to_string());
     } else if fonts.font_data.contains_key("Hack") {
         mono_list.push("Hack".to_string());
@@ -177,16 +211,16 @@ pub fn key_label(key: &str) -> &str {
     }
 }
 
-pub fn logical_center_pos(mon_w: f32, mon_h: f32, w: f32, h: f32) -> Pos2 {
-    let x = ((mon_w - w) / 2.0).max(0.0);
-    let y = ((mon_h - h) * 0.32).max(0.0);
+pub fn center_in_monitor(mon_x: f32, mon_y: f32, mon_w: f32, mon_h: f32, w: f32, h: f32) -> Pos2 {
+    let x = mon_x + ((mon_w - w) / 2.0).max(0.0);
+    let y = mon_y + ((mon_h - h) / 2.0).max(0.0);
     egui::pos2(x, y)
 }
 
 /// Reorders filtered items group-by-group (first-appearance group order, preserving
-/// filtered order inside each group). Returns the flat item-index order (for keyboard
-/// navigation) and groups of positions into that flat order (for rendering).
-pub fn visual_order(items: &[ShortcutItem], filtered: &[usize]) -> (Vec<usize>, Vec<(String, Vec<usize>)>) {
+/// filtered order inside each group) into one flat sequence so related items stay
+/// adjacent without rendering group headers or breaking rows per group.
+pub fn visual_order(items: &[ShortcutItem], filtered: &[usize]) -> Vec<usize> {
     let mut group_names: Vec<String> = Vec::new();
     for &item_idx in filtered {
         let g = items[item_idx].group.clone();
@@ -196,19 +230,14 @@ pub fn visual_order(items: &[ShortcutItem], filtered: &[usize]) -> (Vec<usize>, 
     }
 
     let mut order: Vec<usize> = Vec::with_capacity(filtered.len());
-    let mut groups: Vec<(String, Vec<usize>)> = Vec::with_capacity(group_names.len());
     for g in group_names {
-        let mut positions = Vec::new();
-        for (pos, &item_idx) in filtered.iter().enumerate() {
+        for &item_idx in filtered {
             if items[item_idx].group == g {
-                positions.push(order.len());
                 order.push(item_idx);
-                let _ = pos;
             }
         }
-        groups.push((g, positions));
     }
-    (order, groups)
+    order
 }
 
 pub fn ellipsize_with(text: &str, max_w: f32, measure: impl Fn(&str) -> f32) -> String {
@@ -256,7 +285,10 @@ mod tests {
 
     #[test]
     fn split_keycaps_chords_and_symbols() {
-        assert_eq!(split_keycaps("Ctrl+Shift+S"), vec![vec!["Ctrl", "Shift", "S"]]);
+        assert_eq!(
+            split_keycaps("Ctrl+Shift+S"),
+            vec![vec!["Ctrl", "Shift", "S"]]
+        );
         assert_eq!(
             split_keycaps("Ctrl+K Ctrl+S"),
             vec![vec!["Ctrl", "K"], vec!["Ctrl", "S"]]
@@ -268,12 +300,13 @@ mod tests {
     }
 
     #[test]
-    fn logical_center_uses_logical_monitor_size() {
-        let p = logical_center_pos(1396.0, 873.0, 880.0, 560.0);
-        assert!((p.x - 258.0).abs() < 0.01);
-        assert!((p.y - ((873.0 - 560.0) * 0.32)).abs() < 0.01);
-        let small = logical_center_pos(800.0, 600.0, 880.0, 560.0);
-        assert!(small.x >= 0.0 && small.y >= 0.0);
+    fn center_in_monitor_centers_with_monitor_offset() {
+        let p = center_in_monitor(1920.0, 0.0, 2560.0, 1600.0, 960.0, 540.0);
+        assert!((p.x - 2720.0).abs() < 0.01);
+        assert!((p.y - 530.0).abs() < 0.01);
+        let left = center_in_monitor(0.0, 0.0, 1920.0, 1080.0, 960.0, 540.0);
+        assert!((left.x - 480.0).abs() < 0.01);
+        assert!((left.y - 270.0).abs() < 0.01);
     }
 
     #[test]
@@ -282,24 +315,27 @@ mod tests {
         let s = ellipsize_with(text, 50.0, |t| t.chars().count() as f32 * 10.0);
         assert!(s.ends_with('…'));
         assert!((s.chars().count() as f32) * 10.0 <= 50.0);
-        assert_eq!(ellipsize_with("短标题", 100.0, |t| t.chars().count() as f32 * 10.0), "短标题");
+        assert_eq!(
+            ellipsize_with("短标题", 100.0, |t| t.chars().count() as f32 * 10.0),
+            "短标题"
+        );
     }
 
     #[test]
-    fn visual_order_groups_without_duplicates_and_keeps_positions() {
-        let items = vec![item("系统", "一"), item("文件", "二"), item("系统", "三"), item("文件", "四")];
+    fn visual_order_groups_adjacently_and_keeps_top_match_first() {
+        let items = vec![
+            item("系统", "一"),
+            item("文件", "二"),
+            item("系统", "三"),
+            item("文件", "四"),
+        ];
         let filtered = vec![0, 1, 2, 3];
-        let (order, groups) = visual_order(&items, &filtered);
+        let order = visual_order(&items, &filtered);
         assert_eq!(order, vec![0, 2, 1, 3]);
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].0, "系统");
-        assert_eq!(groups[0].1, vec![0, 1]);
-        assert_eq!(groups[1].0, "文件");
-        assert_eq!(groups[1].1, vec![2, 3]);
 
         // Top relevance item (filtered[0]) must always land at visual index 0 (default Enter target).
         let shuffled_filtered = vec![3, 0, 2, 1];
-        let (order2, _) = visual_order(&items, &shuffled_filtered);
+        let order2 = visual_order(&items, &shuffled_filtered);
         assert_eq!(order2[0], shuffled_filtered[0]);
     }
 }

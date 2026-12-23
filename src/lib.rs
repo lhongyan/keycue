@@ -1,6 +1,7 @@
 pub mod atspi;
 pub mod config;
 pub mod exec;
+pub mod fav;
 pub mod ipc;
 pub mod kglobal;
 pub mod keys;
